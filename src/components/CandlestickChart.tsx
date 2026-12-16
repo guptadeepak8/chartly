@@ -1,0 +1,1052 @@
+import React, {
+  forwardRef,
+  useEffect,
+  useImperativeHandle,
+  useRef,
+} from 'react';
+import {
+  createChart,
+  ColorType,
+  CrosshairMode,
+  IChartApi,
+  ISeriesApi,
+  UTCTimestamp,
+  CandlestickData,
+  AreaData,
+  HistogramData,
+} from 'lightweight-charts';
+import {
+  ZoomIn,
+  ZoomOut,
+  LocateFixed,
+  CandlestickChart as CandleIcon,
+  TrendingUp,
+  Layers,
+  Trophy,
+  XCircle,
+  Loader2,
+  AlertTriangle,
+} from 'lucide-react';
+import {
+  ActiveTrade,
+  Asset,
+  Candle,
+  ChartStyle,
+  FeedSource,
+  SessionSettings,
+  SettledTrade,
+  Timeframe,
+  TIMEFRAME_SECONDS,
+} from '../types/trading';
+import { formatCurrency, formatDuration, formatPrice, THEME_PRESETS } from '../data/assets';
+
+export interface CandlestickChartHandle {
+  setHistory: (candles: Candle[]) => void;
+  pushTick: (candle: Candle, price: number, latencyMs: number, source: FeedSource) => void;
+}
+
+interface CandlestickChartProps {
+  asset: Asset;
+  timeframe: Timeframe;
+  onTimeframeChange: (tf: Timeframe) => void;
+  activeTrades: ActiveTrade[];
+  recentSettlement: SettledTrade | null;
+  selectedDurationSec: number;
+  settings: SessionSettings;
+  onChartStyleChange: (style: ChartStyle) => void;
+  feedSource: FeedSource;
+  feedError: string | null;
+  isLoadingHistory: boolean;
+}
+
+const TIMEFRAMES: Timeframe[] = ['5s', '15s', '30s', '1m', '5m', '15m'];
+
+function drawRoundedRect(
+  ctx: CanvasRenderingContext2D,
+  x: number,
+  y: number,
+  w: number,
+  h: number,
+  r: number
+) {
+  const radius = Math.min(r, w / 2, h / 2);
+  ctx.beginPath();
+  ctx.moveTo(x + radius, y);
+  ctx.arcTo(x + w, y, x + w, y + h, radius);
+  ctx.arcTo(x + w, y + h, x, y + h, radius);
+  ctx.arcTo(x, y + h, x, y, radius);
+  ctx.arcTo(x, y, x + w, y, radius);
+  ctx.closePath();
+}
+
+export const CandlestickChart = React.memo(
+  forwardRef<CandlestickChartHandle, CandlestickChartProps>(function CandlestickChart(
+    {
+      asset,
+      timeframe,
+      onTimeframeChange,
+      activeTrades,
+      recentSettlement,
+      selectedDurationSec,
+      settings,
+      onChartStyleChange,
+      feedSource,
+      feedError,
+      isLoadingHistory,
+    },
+    ref
+  ) {
+    const containerRef = useRef<HTMLDivElement | null>(null);
+    const overlayCanvasRef = useRef<HTMLCanvasElement | null>(null);
+
+    const chartRef = useRef<IChartApi | null>(null);
+    const mainSeriesRef = useRef<ISeriesApi<'Candlestick'> | ISeriesApi<'Area'> | null>(null);
+    const volumeSeriesRef = useRef<ISeriesApi<'Histogram'> | null>(null);
+
+    // Direct DOM refs for zero-React-rerender live OHLC, FPS & Latency HUD updates
+    const oRef = useRef<HTMLSpanElement | null>(null);
+    const hRef = useRef<HTMLSpanElement | null>(null);
+    const lRef = useRef<HTMLSpanElement | null>(null);
+    const cRef = useRef<HTMLSpanElement | null>(null);
+    const deltaRef = useRef<HTMLSpanElement | null>(null);
+    const fpsRef = useRef<HTMLSpanElement | null>(null);
+    const latencyRef = useRef<HTMLSpanElement | null>(null);
+
+    // Mutable high-frequency state read directly by the 60fps Canvas loop
+    const cachedHistoryRef = useRef<Candle[]>([]);
+    const isHoveringRef = useRef<boolean>(false);
+    const liveDataRef = useRef({
+      asset,
+      timeframe,
+      currentPrice: 0,
+      latestCandle: null as Candle | null,
+      activeTrades,
+      selectedDurationSec,
+      theme: THEME_PRESETS[settings.theme],
+      chartStyle: settings.chartStyle,
+    });
+
+    liveDataRef.current.asset = asset;
+    liveDataRef.current.timeframe = timeframe;
+    liveDataRef.current.activeTrades = activeTrades;
+    liveDataRef.current.selectedDurationSec = selectedDurationSec;
+    liveDataRef.current.theme = THEME_PRESETS[settings.theme];
+    liveDataRef.current.chartStyle = settings.chartStyle;
+
+    const theme = THEME_PRESETS[settings.theme];
+
+    const writeOhlcDom = (candle: Candle | null, decimals: number) => {
+      if (!candle) return;
+      const isUp = candle.close >= candle.open;
+      const pct = candle.open > 0 ? ((candle.close - candle.open) / candle.open) * 100 : 0;
+      if (oRef.current) oRef.current.textContent = formatPrice(candle.open, decimals);
+      if (hRef.current) hRef.current.textContent = formatPrice(candle.high, decimals);
+      if (lRef.current) lRef.current.textContent = formatPrice(candle.low, decimals);
+      if (cRef.current) {
+        cRef.current.textContent = formatPrice(candle.close, decimals);
+        cRef.current.style.color = isUp ? liveDataRef.current.theme.upColor : liveDataRef.current.theme.downColor;
+      }
+      if (deltaRef.current) {
+        deltaRef.current.textContent = `${pct >= 0 ? '+' : ''}${pct.toFixed(3)}%`;
+        deltaRef.current.style.color = isUp
+          ? liveDataRef.current.theme.upColor
+          : liveDataRef.current.theme.downColor;
+        deltaRef.current.style.backgroundColor = isUp
+          ? 'rgba(0, 208, 132, 0.12)'
+          : 'rgba(255, 59, 92, 0.12)';
+      }
+    };
+
+    const populateSeriesFromCache = () => {
+      const chart = chartRef.current;
+      const mainSeries = mainSeriesRef.current;
+      const candles = cachedHistoryRef.current;
+      if (!chart || !mainSeries || candles.length === 0) return;
+
+      const curTheme = liveDataRef.current.theme;
+      const curStyle = liveDataRef.current.chartStyle;
+
+      if (curStyle === 'area') {
+        const areaData: AreaData[] = candles.map((c) => ({
+          time: c.time as UTCTimestamp,
+          value: c.close,
+        }));
+        (mainSeries as ISeriesApi<'Area'>).setData(areaData);
+      } else {
+        const candleData: CandlestickData[] = candles.map((c) => ({
+          time: c.time as UTCTimestamp,
+          open: c.open,
+          high: c.high,
+          low: c.low,
+          close: c.close,
+        }));
+        (mainSeries as ISeriesApi<'Candlestick'>).setData(candleData);
+      }
+
+      if (volumeSeriesRef.current) {
+        const volData: HistogramData[] = candles.map((c) => ({
+          time: c.time as UTCTimestamp,
+          value: c.volume,
+          color: c.close >= c.open ? `${curTheme.upColor}2E` : `${curTheme.downColor}2E`,
+        }));
+        volumeSeriesRef.current.setData(volData);
+      }
+
+      chart.timeScale().scrollToPosition(16, false);
+    };
+
+    // Expose imperative zero-rerender tick API to App.tsx
+    useImperativeHandle(
+      ref,
+      () => ({
+        setHistory(candles: Candle[]) {
+          cachedHistoryRef.current = candles;
+          const last = candles[candles.length - 1] ?? null;
+          liveDataRef.current.latestCandle = last;
+          liveDataRef.current.currentPrice = last?.close ?? 0;
+          populateSeriesFromCache();
+          if (!isHoveringRef.current) {
+            writeOhlcDom(last, liveDataRef.current.asset.decimals);
+          }
+        },
+        pushTick(candle: Candle, price: number, latencyMs: number) {
+          liveDataRef.current.latestCandle = candle;
+          liveDataRef.current.currentPrice = price;
+
+          // Keep cache tail synced so style/theme switches preserve live candles
+          const cache = cachedHistoryRef.current;
+          if (cache.length > 0 && cache[cache.length - 1].time === candle.time) {
+            cache[cache.length - 1] = candle;
+          } else {
+            cache.push(candle);
+            if (cache.length > 350) cache.shift();
+          }
+
+          const mainSeries = mainSeriesRef.current;
+          if (mainSeries) {
+            if (liveDataRef.current.chartStyle === 'area') {
+              (mainSeries as ISeriesApi<'Area'>).update({
+                time: candle.time as UTCTimestamp,
+                value: candle.close,
+              });
+            } else {
+              (mainSeries as ISeriesApi<'Candlestick'>).update({
+                time: candle.time as UTCTimestamp,
+                open: candle.open,
+                high: candle.high,
+                low: candle.low,
+                close: candle.close,
+              });
+            }
+          }
+
+          if (volumeSeriesRef.current) {
+            const curTheme = liveDataRef.current.theme;
+            volumeSeriesRef.current.update({
+              time: candle.time as UTCTimestamp,
+              value: candle.volume,
+              color: candle.close >= candle.open ? `${curTheme.upColor}2E` : `${curTheme.downColor}2E`,
+            });
+          }
+
+          if (!isHoveringRef.current) {
+            writeOhlcDom(candle, liveDataRef.current.asset.decimals);
+          }
+          if (latencyRef.current) {
+            latencyRef.current.textContent = `${latencyMs}ms`;
+          }
+        },
+      }),
+      []
+    );
+
+    // 1. Initialize Lightweight Chart once
+    useEffect(() => {
+      const container = containerRef.current;
+      if (!container) return;
+
+      const chart = createChart(container, {
+        width: container.clientWidth,
+        height: container.clientHeight,
+        layout: {
+          background: { type: ColorType.Solid, color: theme.chartBg },
+          textColor: theme.chartText,
+          fontFamily: "'JetBrains Mono', 'Inter', monospace",
+          fontSize: 11,
+        },
+        grid: {
+          vertLines: { color: settings.showGrid ? theme.chartGrid : 'transparent' },
+          horzLines: { color: settings.showGrid ? theme.chartGrid : 'transparent' },
+        },
+        crosshair: {
+          mode: CrosshairMode.Normal,
+          vertLine: {
+            color: 'rgba(148, 163, 184, 0.25)',
+            width: 1,
+            style: 2,
+            labelBackgroundColor: '#1E293B',
+          },
+          horzLine: {
+            color: 'rgba(148, 163, 184, 0.25)',
+            width: 1,
+            style: 2,
+            labelBackgroundColor: '#1E293B',
+          },
+        },
+        rightPriceScale: {
+          borderColor: theme.border,
+          scaleMargins: {
+            top: 0.14,
+            bottom: settings.showVolume ? 0.2 : 0.12,
+          },
+        },
+        timeScale: {
+          borderColor: theme.border,
+          timeVisible: true,
+          secondsVisible: true,
+          rightOffset: 16,
+          barSpacing: 11,
+          minBarSpacing: 4,
+        },
+        handleScroll: {
+          mouseWheel: true,
+          pressedMouseMove: true,
+          horzTouchDrag: true,
+          vertTouchDrag: false,
+        },
+        handleScale: {
+          axisPressedMouseMove: true,
+          mouseWheel: true,
+          pinch: true,
+        },
+      });
+
+      chartRef.current = chart;
+
+      // Crosshair hover writes straight to DOM refs — zero React re-renders!
+      chart.subscribeCrosshairMove((param) => {
+        if (!param.time || !mainSeriesRef.current) {
+          isHoveringRef.current = false;
+          writeOhlcDom(liveDataRef.current.latestCandle, liveDataRef.current.asset.decimals);
+          return;
+        }
+        const data = param.seriesData.get(mainSeriesRef.current);
+        if (!data) {
+          isHoveringRef.current = false;
+          return;
+        }
+        isHoveringRef.current = true;
+        if ('open' in data) {
+          writeOhlcDom(
+            {
+              time: Number(param.time),
+              open: data.open,
+              high: data.high,
+              low: data.low,
+              close: data.close,
+              volume: 0,
+            },
+            liveDataRef.current.asset.decimals
+          );
+        } else if ('value' in data) {
+          writeOhlcDom(
+            {
+              time: Number(param.time),
+              open: data.value,
+              high: data.value,
+              low: data.value,
+              close: data.value,
+              volume: 0,
+            },
+            liveDataRef.current.asset.decimals
+          );
+        }
+      });
+
+      const resizeObserver = new ResizeObserver((entries) => {
+        const entry = entries[0];
+        if (!entry) return;
+        const { width, height } = entry.contentRect;
+        if (width > 0 && height > 0) {
+          chart.applyOptions({ width, height });
+        }
+      });
+      resizeObserver.observe(container);
+
+      return () => {
+        resizeObserver.disconnect();
+        chart.remove();
+        chartRef.current = null;
+        mainSeriesRef.current = null;
+        volumeSeriesRef.current = null;
+      };
+    }, []);
+
+    // 2. Sync Theme, Grid & Scale Options dynamically
+    useEffect(() => {
+      const chart = chartRef.current;
+      if (!chart) return;
+      chart.applyOptions({
+        layout: {
+          background: { type: ColorType.Solid, color: theme.chartBg },
+          textColor: theme.chartText,
+        },
+        grid: {
+          vertLines: { color: settings.showGrid ? theme.chartGrid : 'transparent' },
+          horzLines: { color: settings.showGrid ? theme.chartGrid : 'transparent' },
+        },
+        rightPriceScale: {
+          borderColor: theme.border,
+          scaleMargins: {
+            top: 0.14,
+            bottom: settings.showVolume ? 0.2 : 0.12,
+          },
+        },
+        timeScale: {
+          borderColor: theme.border,
+          secondsVisible: timeframe === '5s' || timeframe === '15s' || timeframe === '30s',
+        },
+      });
+    }, [theme, settings.showGrid, settings.showVolume, timeframe]);
+
+    // 3. Rebuild Series only when ChartStyle, Asset precision, Theme, or Volume toggle changes
+    useEffect(() => {
+      const chart = chartRef.current;
+      if (!chart) return;
+
+      if (mainSeriesRef.current) {
+        chart.removeSeries(mainSeriesRef.current);
+        mainSeriesRef.current = null;
+      }
+      if (volumeSeriesRef.current) {
+        chart.removeSeries(volumeSeriesRef.current);
+        volumeSeriesRef.current = null;
+      }
+
+      const minMove = Number((1 / Math.pow(10, asset.decimals)).toFixed(asset.decimals));
+      const priceFormat = {
+        type: 'price' as const,
+        precision: asset.decimals,
+        minMove,
+      };
+
+      if (settings.chartStyle === 'area') {
+        mainSeriesRef.current = chart.addAreaSeries({
+          lineColor: theme.accent,
+          topColor: `${theme.accent}3D`,
+          bottomColor: `${theme.accent}02`,
+          lineWidth: 2,
+          priceFormat,
+          lastValueVisible: true,
+          priceLineVisible: false,
+        });
+      } else {
+        const isHollow = settings.chartStyle === 'hollow';
+        mainSeriesRef.current = chart.addCandlestickSeries({
+          upColor: isHollow ? 'transparent' : theme.upColor,
+          downColor: theme.downColor,
+          borderVisible: true,
+          borderUpColor: theme.upColor,
+          borderDownColor: theme.downColor,
+          wickUpColor: theme.upColor,
+          wickDownColor: theme.downColor,
+          priceFormat,
+          lastValueVisible: true,
+          priceLineVisible: false,
+        });
+      }
+
+      if (settings.showVolume) {
+        const volSeries = chart.addHistogramSeries({
+          priceFormat: { type: 'volume' },
+          priceScaleId: 'volume',
+          lastValueVisible: false,
+          priceLineVisible: false,
+        });
+        chart.priceScale('volume').applyOptions({
+          scaleMargins: { top: 0.85, bottom: 0 },
+        });
+        volumeSeriesRef.current = volSeries;
+      }
+
+      populateSeriesFromCache();
+    }, [settings.chartStyle, settings.showVolume, theme, asset.id, asset.decimals]);
+
+    // 4. Pure 60fps Synchronized HTML5 Canvas Overlay Loop (zero React re-renders)
+    useEffect(() => {
+      let rafId = 0;
+      let frameCount = 0;
+      let lastFpsSample = performance.now();
+
+      const renderOverlay = (nowPerf: number) => {
+        rafId = window.requestAnimationFrame(renderOverlay);
+
+        // Update FPS text directly on DOM ref every 500ms (zero React re-render)
+        frameCount++;
+        if (nowPerf - lastFpsSample >= 500) {
+          const measured = Math.min(
+            144,
+            Math.round((frameCount * 1000) / (nowPerf - lastFpsSample))
+          );
+          if (fpsRef.current) fpsRef.current.textContent = `${measured} FPS`;
+          frameCount = 0;
+          lastFpsSample = nowPerf;
+        }
+
+        const canvas = overlayCanvasRef.current;
+        const container = containerRef.current;
+        const chart = chartRef.current;
+        const series = mainSeriesRef.current;
+        if (!canvas || !container || !chart || !series) return;
+
+        const dpr = window.devicePixelRatio || 1;
+        const rect = container.getBoundingClientRect();
+        const targetW = Math.floor(rect.width * dpr);
+        const targetH = Math.floor(rect.height * dpr);
+        if (canvas.width !== targetW || canvas.height !== targetH) {
+          canvas.width = targetW;
+          canvas.height = targetH;
+        }
+
+        const ctx = canvas.getContext('2d');
+        if (!ctx) return;
+
+        ctx.save();
+        ctx.scale(dpr, dpr);
+        ctx.clearRect(0, 0, rect.width, rect.height);
+
+        const {
+          asset: curAsset,
+          timeframe: curTf,
+          currentPrice: curPrice,
+          latestCandle: curCandle,
+          activeTrades: trades,
+          selectedDurationSec: selDur,
+          theme: curTheme,
+        } = liveDataRef.current;
+
+        const rightScaleW = chart.priceScale('right').width() || 72;
+        const plotW = Math.max(0, rect.width - rightScaleW);
+        const plotH = Math.max(0, rect.height - 28);
+
+        ctx.beginPath();
+        ctx.rect(0, 0, plotW, plotH);
+        ctx.clip();
+
+        const timeScale = chart.timeScale();
+        const tfSec = TIMEFRAME_SECONDS[curTf];
+        const nowMs = Date.now();
+
+        const lastCandleX = curCandle
+          ? timeScale.timeToCoordinate(curCandle.time as UTCTimestamp)
+          : null;
+        const prevCandleX = curCandle
+          ? timeScale.timeToCoordinate((curCandle.time - tfSec) as UTCTimestamp)
+          : null;
+
+        let pxPerBar = timeScale.options().barSpacing || 11;
+        if (lastCandleX !== null && prevCandleX !== null && lastCandleX - prevCandleX > 1) {
+          pxPerBar = lastCandleX - prevCandleX;
+        }
+        const pxPerSec = pxPerBar / tfSec;
+
+        const projectTimeToX = (timestampMs: number): number | null => {
+          if (!curCandle || lastCandleX === null) return null;
+          const sec = timestampMs / 1000;
+          const bucket = Math.floor(sec / tfSec) * tfSec;
+          const exactCoord = timeScale.timeToCoordinate(bucket as UTCTimestamp);
+          if (exactCoord !== null) {
+            return exactCoord + (sec - bucket) * pxPerSec;
+          }
+          return lastCandleX + (sec - curCandle.time) * pxPerSec;
+        };
+
+        const livePriceY = curPrice > 0 ? series.priceToCoordinate(curPrice) : null;
+        const assetTrades = trades.filter((t) => t.assetId === curAsset.id);
+
+        // A. Subtle Target Expiration Guide Line (when idle)
+        if (curCandle && lastCandleX !== null && assetTrades.length === 0) {
+          const previewExpX = projectTimeToX(nowMs + selDur * 1000);
+          if (previewExpX !== null && previewExpX > 16 && previewExpX < plotW - 16) {
+            ctx.save();
+            ctx.setLineDash([3, 5]);
+            ctx.strokeStyle = 'rgba(148, 163, 184, 0.18)';
+            ctx.lineWidth = 1;
+            ctx.beginPath();
+            ctx.moveTo(previewExpX, 42);
+            ctx.lineTo(previewExpX, plotH);
+            ctx.stroke();
+
+            const label = `EXP +${formatDuration(selDur)}`;
+            ctx.font = "600 9.5px 'JetBrains Mono', monospace";
+            const bw = ctx.measureText(label).width + 14;
+            const bx = Math.min(plotW - bw - 8, Math.max(8, previewExpX - bw / 2));
+            drawRoundedRect(ctx, bx, 44, bw, 19, 5);
+            ctx.fillStyle = 'rgba(12, 16, 24, 0.88)';
+            ctx.fill();
+            ctx.strokeStyle = 'rgba(148, 163, 184, 0.22)';
+            ctx.setLineDash([]);
+            ctx.stroke();
+            ctx.fillStyle = '#94A3B8';
+            ctx.textBaseline = 'middle';
+            ctx.fillText(label, bx + 7, 54);
+            ctx.restore();
+          }
+        }
+
+        // B. Live Price Dashed Ray + Pulsing Beacon
+        if (livePriceY !== null && livePriceY >= 0 && livePriceY <= plotH) {
+          ctx.save();
+          ctx.setLineDash([2, 4]);
+          ctx.strokeStyle = 'rgba(226, 232, 240, 0.2)';
+          ctx.lineWidth = 1;
+          ctx.beginPath();
+          ctx.moveTo(0, livePriceY);
+          ctx.lineTo(plotW, livePriceY);
+          ctx.stroke();
+          ctx.restore();
+
+          if (lastCandleX !== null && lastCandleX >= 0 && lastCandleX <= plotW) {
+            const pulsePhase = (nowPerf % 1300) / 1300;
+            const pulseRadius = 3.5 + pulsePhase * 11;
+            const pulseAlpha = (1 - pulsePhase) * 0.5;
+            const beaconColor =
+              curCandle && curCandle.close >= curCandle.open ? curTheme.upColor : curTheme.downColor;
+
+            ctx.save();
+            ctx.beginPath();
+            ctx.arc(lastCandleX, livePriceY, pulseRadius, 0, Math.PI * 2);
+            ctx.fillStyle = beaconColor;
+            ctx.globalAlpha = pulseAlpha * 0.35;
+            ctx.fill();
+            ctx.strokeStyle = beaconColor;
+            ctx.globalAlpha = pulseAlpha;
+            ctx.lineWidth = 1.25;
+            ctx.stroke();
+
+            ctx.globalAlpha = 1;
+            ctx.beginPath();
+            ctx.arc(lastCandleX, livePriceY, 3.5, 0, Math.PI * 2);
+            ctx.fillStyle = beaconColor;
+            ctx.fill();
+            ctx.lineWidth = 1.5;
+            ctx.strokeStyle = '#FFFFFF';
+            ctx.stroke();
+            ctx.restore();
+          }
+        }
+
+        // C. Active Trade Overlays (Entry Line, Expiration Line, Floating Live P&L Tag)
+        const placedBadgeYs: number[] = [];
+
+        assetTrades.forEach((trade) => {
+          const entryY = series.priceToCoordinate(trade.entryPrice);
+          if (entryY === null) return;
+
+          const isBuy = trade.direction === 'BUY';
+          const isWinning = isBuy ? curPrice > trade.entryPrice : curPrice < trade.entryPrice;
+          const isTie = curPrice === trade.entryPrice;
+          const remainingSec = Math.max(0, (trade.expiryTime - nowMs) / 1000);
+
+          const dirColor = isBuy ? curTheme.upColor : curTheme.downColor;
+          const statusColor = isWinning ? curTheme.upColor : isTie ? '#F59E0B' : curTheme.downColor;
+
+          const rawEntryX = projectTimeToX(trade.entryTime);
+          const entryX = rawEntryX !== null ? Math.max(0, Math.min(plotW, rawEntryX)) : 0;
+          const rawExpiryX = projectTimeToX(trade.expiryTime);
+          const clampedY = Math.max(48, Math.min(plotH - 28, entryY));
+
+          // Shaded profit/loss ribbon between entry and live price
+          if (livePriceY !== null && rawExpiryX !== null) {
+            const zoneStartX = Math.max(0, entryX);
+            const zoneEndX = Math.min(plotW, Math.max(zoneStartX + 4, rawExpiryX));
+            if (zoneEndX > zoneStartX) {
+              ctx.save();
+              ctx.fillStyle = statusColor;
+              ctx.globalAlpha = 0.065;
+              ctx.fillRect(
+                zoneStartX,
+                Math.min(entryY, livePriceY),
+                zoneEndX - zoneStartX,
+                Math.abs(livePriceY - entryY)
+              );
+              ctx.restore();
+            }
+          }
+
+          // Vertical Expiration Line + Crisp Top Flag
+          if (rawExpiryX !== null && rawExpiryX > 8 && rawExpiryX < plotW - 8) {
+            ctx.save();
+            ctx.setLineDash([4, 4]);
+            ctx.strokeStyle = statusColor;
+            ctx.globalAlpha = 0.72;
+            ctx.lineWidth = 1.2;
+            ctx.beginPath();
+            ctx.moveTo(rawExpiryX, 66);
+            ctx.lineTo(rawExpiryX, plotH);
+            ctx.stroke();
+
+            const flagText = `EXP ${formatDuration(Math.ceil(remainingSec))}`;
+            ctx.setLineDash([]);
+            ctx.globalAlpha = 1;
+            ctx.font = "700 10px 'JetBrains Mono', monospace";
+            const fw = ctx.measureText(flagText).width + 14;
+            const fx = Math.min(plotW - fw - 8, Math.max(8, rawExpiryX - fw / 2));
+            drawRoundedRect(ctx, fx, 44, fw, 21, 5);
+            ctx.fillStyle = '#0C1018';
+            ctx.fill();
+            ctx.strokeStyle = statusColor;
+            ctx.lineWidth = 1.2;
+            ctx.stroke();
+
+            ctx.fillStyle = '#F8FAFC';
+            ctx.textBaseline = 'middle';
+            ctx.fillText(flagText, fx + 7, 55);
+            ctx.restore();
+          }
+
+          // Horizontal Entry Price Line
+          ctx.save();
+          ctx.strokeStyle = dirColor;
+          ctx.lineWidth = 1.5;
+          ctx.setLineDash([5, 3]);
+          ctx.beginPath();
+          ctx.moveTo(entryX, entryY);
+          ctx.lineTo(plotW, entryY);
+          ctx.stroke();
+          ctx.restore();
+
+          // Entry Anchor Dot
+          if (rawEntryX !== null && rawEntryX >= 0 && rawEntryX <= plotW) {
+            ctx.save();
+            ctx.beginPath();
+            ctx.arc(rawEntryX, entryY, 5, 0, Math.PI * 2);
+            ctx.fillStyle = '#080C12';
+            ctx.fill();
+            ctx.lineWidth = 2.25;
+            ctx.strokeStyle = dirColor;
+            ctx.stroke();
+            ctx.restore();
+          }
+
+          // Floating Trade Badge (stacked cleanly so badges never collide)
+          let badgeY = clampedY;
+          for (const existingY of placedBadgeYs) {
+            if (Math.abs(badgeY - existingY) < 30) {
+              badgeY = existingY + 32 <= plotH - 22 ? existingY + 32 : existingY - 32;
+            }
+          }
+          placedBadgeYs.push(badgeY);
+
+          const estPnl = isWinning
+            ? trade.amount * (trade.payoutPct / 100)
+            : isTie
+            ? 0
+            : -trade.amount;
+
+          const arrow = isBuy ? '▲' : '▼';
+          const leftPart = `${arrow} ${formatCurrency(trade.amount)}`;
+          const midPart = formatDuration(Math.ceil(remainingSec));
+          const rightPart = isWinning
+            ? `+${formatCurrency(estPnl)}`
+            : isTie
+            ? '$0.00'
+            : formatCurrency(estPnl);
+
+          ctx.save();
+          ctx.font = "700 10.5px 'JetBrains Mono', monospace";
+          const wLeft = ctx.measureText(leftPart).width;
+          const wMid = ctx.measureText(midPart).width;
+          const wRight = ctx.measureText(rightPart).width;
+
+          const pillW = wLeft + wMid + wRight + 40;
+          const pillH = 25;
+          const pillX = Math.max(
+            12,
+            Math.min(plotW - pillW - 14, Math.max(entryX + 12, plotW - pillW - 18))
+          );
+          const pillTop = badgeY - pillH / 2;
+
+          drawRoundedRect(ctx, pillX, pillTop, pillW, pillH, 6);
+          ctx.fillStyle = 'rgba(12, 16, 24, 0.94)';
+          ctx.fill();
+          ctx.lineWidth = 1.2;
+          ctx.strokeStyle = statusColor;
+          ctx.stroke();
+
+          // Left Accent Strip
+          drawRoundedRect(ctx, pillX + 1.5, pillTop + 1.5, 3.5, pillH - 3, 2);
+          ctx.fillStyle = dirColor;
+          ctx.fill();
+
+          ctx.textBaseline = 'middle';
+          const textY = pillTop + pillH / 2 + 0.5;
+
+          ctx.fillStyle = '#F8FAFC';
+          ctx.fillText(leftPart, pillX + 11, textY);
+
+          ctx.fillStyle = '#94A3B8';
+          ctx.fillText(midPart, pillX + 11 + wLeft + 11, textY);
+
+          ctx.fillStyle = statusColor;
+          ctx.fillText(rightPart, pillX + 11 + wLeft + 11 + wMid + 11, textY);
+
+          ctx.restore();
+        });
+
+        ctx.restore();
+      };
+
+      rafId = window.requestAnimationFrame(renderOverlay);
+      return () => window.cancelAnimationFrame(rafId);
+    }, []);
+
+    const handleZoom = (factor: number) => {
+      const chart = chartRef.current;
+      if (!chart) return;
+      const currentSpacing = chart.timeScale().options().barSpacing || 11;
+      chart.timeScale().applyOptions({
+        barSpacing: Math.max(4, Math.min(36, currentSpacing * factor)),
+      });
+    };
+
+    const handleSnapLive = () => {
+      chartRef.current?.timeScale().scrollToPosition(16, true);
+    };
+
+    const feedLabel =
+      feedSource === 'binance'
+        ? 'BINANCE LIVE'
+        : feedSource === 'binance-us'
+        ? 'BINANCE US'
+        : feedSource === 'coinbase'
+        ? 'COINBASE LIVE'
+        : feedSource === 'error'
+        ? 'OFFLINE'
+        : 'CONNECTING';
+
+    return (
+      <div
+        className="relative flex-1 h-full overflow-hidden"
+        style={{ backgroundColor: theme.chartBg }}
+      >
+        {/* Lightweight Charts Canvas Mount */}
+        <div ref={containerRef} className="w-full h-full" />
+
+        {/* 60fps Synchronized Canvas Overlay */}
+        <canvas
+          ref={overlayCanvasRef}
+          className="pointer-events-none absolute inset-0 w-full h-full z-10"
+        />
+
+        {/* Initial Historical Fetch Overlay */}
+        {isLoadingHistory && (
+          <div className="pointer-events-none absolute inset-0 z-20 flex items-center justify-center bg-[#080C12]/60">
+            <div className="flex items-center gap-2.5 px-4 py-2 rounded-lg bg-[#0C1018] border border-white/10 text-xs font-mono text-slate-300">
+              <Loader2 className="w-4 h-4 text-blue-400 animate-spin" />
+              <span>Loading real {asset.symbol} {timeframe} candles…</span>
+            </div>
+          </div>
+        )}
+
+        {/* Network Error Banner */}
+        {feedError && (
+          <div className="absolute top-14 left-1/2 -translate-x-1/2 z-30 flex items-center gap-2 px-3.5 py-2 rounded-lg bg-rose-950/95 border border-rose-500/40 text-rose-200 text-xs">
+            <AlertTriangle className="w-4 h-4 text-rose-400 shrink-0" />
+            <span>{feedError}</span>
+          </div>
+        )}
+
+        {/* Top HUD Strip: Flat, Zero-Blur, Zero-Overlap, DOM-Ref Updated */}
+        {(settings.showOhlcHud || settings.showPerformanceHud) && (
+          <div className="pointer-events-none absolute top-2.5 left-3 right-[80px] z-20 flex flex-wrap items-center justify-between gap-2">
+            {settings.showOhlcHud ? (
+              <div className="flex flex-wrap items-center gap-2.5 px-2.5 py-1 rounded-md bg-[#0A0E15]/88 border border-white/[0.06]">
+                <div className="flex items-center gap-1.5">
+                  <span
+                    className="w-2 h-2 rounded-full shrink-0"
+                    style={{ backgroundColor: asset.badgeColor }}
+                  />
+                  <span className="text-[11.5px] font-bold tracking-tight text-white">
+                    {asset.symbol}
+                  </span>
+                  <span className="text-[10px] font-mono font-semibold px-1.5 py-0.2 rounded bg-white/[0.06] text-slate-400">
+                    {timeframe}
+                  </span>
+                </div>
+
+                <div className="flex items-center gap-2.5 text-[11px] font-mono tabular-nums">
+                  <span className="text-slate-500">
+                    O <span ref={oRef} className="text-slate-200">—</span>
+                  </span>
+                  <span className="text-slate-500">
+                    H <span ref={hRef} className="text-emerald-400">—</span>
+                  </span>
+                  <span className="text-slate-500">
+                    L <span ref={lRef} className="text-rose-400">—</span>
+                  </span>
+                  <span className="text-slate-500">
+                    C <span ref={cRef} className="text-slate-100 font-semibold">—</span>
+                  </span>
+                  <span
+                    ref={deltaRef}
+                    className="px-1.5 py-0.2 rounded text-[10px] font-semibold text-slate-300"
+                  >
+                    0.000%
+                  </span>
+                </div>
+              </div>
+            ) : (
+              <div />
+            )}
+
+            {settings.showPerformanceHud && (
+              <div className="flex items-center gap-2 px-2.5 py-1 rounded-md bg-[#0A0E15]/88 border border-white/[0.06] text-[10px] font-mono tabular-nums text-slate-400 shrink-0 ml-auto">
+                <span className="flex items-center gap-1.5">
+                  <span
+                    className={`w-1.5 h-1.5 rounded-full ${
+                      feedSource === 'binance' ||
+                      feedSource === 'binance-us' ||
+                      feedSource === 'coinbase'
+                        ? 'bg-emerald-400'
+                        : feedSource === 'error'
+                        ? 'bg-rose-500'
+                        : 'bg-amber-400 animate-pulse'
+                    }`}
+                  />
+                  <span className="font-semibold text-slate-200">{feedLabel}</span>
+                </span>
+                <span className="text-white/15">|</span>
+                <span ref={fpsRef} className="text-emerald-400 font-semibold">
+                  60 FPS
+                </span>
+                <span className="text-white/15">|</span>
+                <span ref={latencyRef} className="text-slate-400">
+                  —ms
+                </span>
+              </div>
+            )}
+          </div>
+        )}
+
+        {/* Settlement Floating Toast */}
+        {recentSettlement && (
+          <div className="pointer-events-none absolute top-13 left-1/2 -translate-x-1/2 z-30 animate-bounce-once">
+            <div
+              className={`flex items-center gap-3 px-4 py-2 rounded-lg border shadow-xl ${
+                recentSettlement.outcome === 'WIN'
+                  ? 'bg-[#07261C]/95 border-emerald-500/50 text-emerald-100'
+                  : recentSettlement.outcome === 'TIE'
+                  ? 'bg-[#261E07]/95 border-amber-500/50 text-amber-100'
+                  : 'bg-[#2A0B14]/95 border-rose-500/50 text-rose-100'
+              }`}
+            >
+              {recentSettlement.outcome === 'WIN' ? (
+                <Trophy className="w-4 h-4 text-emerald-400 shrink-0" />
+              ) : (
+                <XCircle className="w-4 h-4 text-rose-400 shrink-0" />
+              )}
+              <div className="flex items-center gap-2.5">
+                <span className="text-[11px] font-semibold uppercase tracking-wider opacity-80">
+                  {recentSettlement.symbol} {recentSettlement.direction}
+                </span>
+                <span className="text-xs font-bold font-mono tabular-nums">
+                  {recentSettlement.outcome === 'WIN'
+                    ? `WIN ${formatCurrency(recentSettlement.pnl, true)}`
+                    : recentSettlement.outcome === 'TIE'
+                    ? 'REFUND $0.00'
+                    : `CLOSED ${formatCurrency(recentSettlement.pnl, true)}`}
+                </span>
+              </div>
+            </div>
+          </div>
+        )}
+
+        {/* Bottom-Left Sleek Floating Toolbar (Zero Blur, Ultra-Crisp) */}
+        <div className="absolute bottom-9 left-3 z-20 flex items-center gap-1.5">
+          {/* Timeframe Pills */}
+          <div className="flex items-center p-0.5 rounded-lg bg-[#0C1018]/92 border border-white/[0.08]">
+            {TIMEFRAMES.map((tf) => {
+              const active = tf === timeframe;
+              return (
+                <button
+                  key={tf}
+                  onClick={() => onTimeframeChange(tf)}
+                  className={`px-2 py-1 rounded-md text-[10.5px] font-mono font-semibold transition-colors cursor-pointer ${
+                    active
+                      ? 'bg-blue-600 text-white'
+                      : 'text-slate-400 hover:text-white hover:bg-white/[0.06]'
+                  }`}
+                >
+                  {tf}
+                </button>
+              );
+            })}
+          </div>
+
+          {/* Chart Style Switcher */}
+          <div className="flex items-center p-0.5 rounded-lg bg-[#0C1018]/92 border border-white/[0.08]">
+            <button
+              onClick={() => onChartStyleChange('candles')}
+              title="Japanese Candlesticks"
+              className={`p-1.5 rounded-md transition-colors cursor-pointer ${
+                settings.chartStyle === 'candles'
+                  ? 'bg-white/[0.12] text-white'
+                  : 'text-slate-400 hover:text-slate-200'
+              }`}
+            >
+              <CandleIcon className="w-3.5 h-3.5" />
+            </button>
+            <button
+              onClick={() => onChartStyleChange('hollow')}
+              title="Hollow Candlesticks"
+              className={`p-1.5 rounded-md transition-colors cursor-pointer ${
+                settings.chartStyle === 'hollow'
+                  ? 'bg-white/[0.12] text-white'
+                  : 'text-slate-400 hover:text-slate-200'
+              }`}
+            >
+              <Layers className="w-3.5 h-3.5" />
+            </button>
+            <button
+              onClick={() => onChartStyleChange('area')}
+              title="Area / Line Chart"
+              className={`p-1.5 rounded-md transition-colors cursor-pointer ${
+                settings.chartStyle === 'area'
+                  ? 'bg-white/[0.12] text-white'
+                  : 'text-slate-400 hover:text-slate-200'
+              }`}
+            >
+              <TrendingUp className="w-3.5 h-3.5" />
+            </button>
+          </div>
+
+          {/* Zoom & Live Focus */}
+          <div className="flex items-center p-0.5 rounded-lg bg-[#0C1018]/92 border border-white/[0.08]">
+            <button
+              onClick={() => handleZoom(1.22)}
+              title="Zoom In"
+              className="p-1.5 rounded-md text-slate-400 hover:text-white hover:bg-white/[0.06] transition-colors cursor-pointer"
+            >
+              <ZoomIn className="w-3.5 h-3.5" />
+            </button>
+            <button
+              onClick={() => handleZoom(0.82)}
+              title="Zoom Out"
+              className="p-1.5 rounded-md text-slate-400 hover:text-white hover:bg-white/[0.06] transition-colors cursor-pointer"
+            >
+              <ZoomOut className="w-3.5 h-3.5" />
+            </button>
+            <button
+              onClick={handleSnapLive}
+              title="Snap to Real-Time Candle"
+              className="p-1.5 rounded-md text-slate-400 hover:text-blue-400 hover:bg-white/[0.06] transition-colors cursor-pointer"
+            >
+              <LocateFixed className="w-3.5 h-3.5" />
+            </button>
+          </div>
+        </div>
+      </div>
+    );
+  })
+);

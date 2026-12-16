@@ -1,0 +1,1 @@
+{"root":["./src/app.tsx","./src/main.tsx","./src/components/candlestickchart.tsx","./src/components/historysidebar.tsx","./src/components/settingsmodal.tsx","./src/components/topbar.tsx","./src/components/tradepanel.tsx","./src/data/assets.ts","./src/services/marketfeed.ts","./src/services/sound.ts","./src/types/electron.d.ts","./src/types/trading.ts"],"version":"5.9.3"}
