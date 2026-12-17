@@ -695,7 +695,7 @@ export class CryptoMultiTickerStream {
               pending = {};
               onUpdate(batch);
             }
-          }, 350);
+          }, 900);
         }
       } catch {
         // Ignore

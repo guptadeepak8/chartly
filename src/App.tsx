@@ -39,6 +39,8 @@ function loadFromStorage<T>(key: string, fallback: T): T {
   }
 }
 
+const EMPTY_TICKERS: Record<string, TickerSnapshot> = {};
+
 export default function App() {
   const isElectron = typeof window !== 'undefined' && Boolean(window.electronAPI);
 
@@ -232,7 +234,7 @@ export default function App() {
     };
   }, [activeAsset.id, timeframe, settings.feedProvider]);
 
-  // 3. Throttled 4Hz UI Flush for Active Price Readout & Real Order Flow Bar (keeps UI buttery fast!)
+  // 3. Lightweight 2Hz UI Flush for Active Price Readout & Real Order Flow Bar (minimizes React reconciliation!)
   useEffect(() => {
     const id = window.setInterval(() => {
       const pending = pendingActivePriceRef.current;
@@ -265,7 +267,7 @@ export default function App() {
         const pct = Math.max(15, Math.min(85, Math.round((flow.buys / total) * 100)));
         setBuyOrderFlowPct((prev) => (prev === pct ? prev : pct));
       }
-    }, 250);
+    }, 500);
     return () => window.clearInterval(id);
   }, []);
 
@@ -525,7 +527,7 @@ export default function App() {
           activeTrades={activeTrades}
           history={history}
           assets={ASSETS}
-          tickers={tickers}
+          tickers={activeTrades.length > 0 ? tickers : EMPTY_TICKERS}
           soundEnabled={settings.soundEnabled}
           onToggleSound={handleToggleSound}
           onOpenSettings={handleOpenSettings}

@@ -115,12 +115,16 @@ export const CandlestickChart = React.memo(
     // Mutable high-frequency state read directly by the 60fps Canvas loop
     const cachedHistoryRef = useRef<Candle[]>([]);
     const lastAssetIdRef = useRef<string>(asset.id);
+    const lastBarTimeRef = useRef<number>(0);
     const sizeRef = useRef<{ width: number; height: number }>({ width: 0, height: 0 });
+    const rightScaleWidthRef = useRef<number>(72);
+    const barSpacingRef = useRef<number>(11);
     const ctxRef = useRef<CanvasRenderingContext2D | null>(null);
     const pendingTickRef = useRef<{ candle: Candle; latencyMs: number } | null>(null);
     const targetPriceRef = useRef<number>(0);
     const smoothPriceRef = useRef<number>(0);
     const isHoveringRef = useRef<boolean>(false);
+    const assetTradesRef = useRef<ActiveTrade[]>([]);
     const liveDataRef = useRef({
       asset,
       timeframe,
@@ -138,6 +142,7 @@ export const CandlestickChart = React.memo(
     liveDataRef.current.selectedDurationSec = selectedDurationSec;
     liveDataRef.current.theme = THEME_PRESETS[settings.theme];
     liveDataRef.current.chartStyle = settings.chartStyle;
+    assetTradesRef.current = activeTrades.filter((t) => t.assetId === asset.id);
 
     const theme = THEME_PRESETS[settings.theme];
 
@@ -210,11 +215,16 @@ export const CandlestickChart = React.memo(
           const last = candles[candles.length - 1] ?? null;
           liveDataRef.current.latestCandle = last;
           const close = last?.close ?? 0;
+          lastBarTimeRef.current = last?.time ?? 0;
           liveDataRef.current.currentPrice = close;
           targetPriceRef.current = close;
           smoothPriceRef.current = close;
           pendingTickRef.current = null;
           populateSeriesFromCache();
+          if (chartRef.current) {
+            rightScaleWidthRef.current = chartRef.current.priceScale('right').width() || 72;
+            barSpacingRef.current = chartRef.current.timeScale().options().barSpacing || 11;
+          }
           if (!isHoveringRef.current) {
             writeOhlcDom(last, liveDataRef.current.asset.decimals);
           }
@@ -224,6 +234,12 @@ export const CandlestickChart = React.memo(
           if (cache.length > 0 && candle.time < cache[cache.length - 1].time) {
             return;
           }
+
+          // Snap eased price cleanly when a new candle opens so no fake wick is ever drawn
+          if (lastBarTimeRef.current > 0 && candle.time > lastBarTimeRef.current) {
+            smoothPriceRef.current = price;
+          }
+          lastBarTimeRef.current = candle.time;
 
           liveDataRef.current.latestCandle = candle;
           liveDataRef.current.currentPrice = price;
@@ -240,7 +256,7 @@ export const CandlestickChart = React.memo(
             if (cache.length > 350) cache.shift();
           }
 
-          // Queue for single frame-paced flush inside requestAnimationFrame (avoids multi-repaint bursts)
+          // Queue for single 60fps frame-paced flush
           pendingTickRef.current = { candle, latencyMs };
         },
       }),
@@ -352,9 +368,10 @@ export const CandlestickChart = React.memo(
 
       const syncCanvasSize = (width: number, height: number) => {
         sizeRef.current = { width, height };
+        rightScaleWidthRef.current = chart.priceScale('right').width() || 72;
         const canvas = overlayCanvasRef.current;
         if (!canvas) return;
-        const dpr = window.devicePixelRatio || 1;
+        const dpr = Math.min(2, window.devicePixelRatio || 1);
         const targetW = Math.floor(width * dpr);
         const targetH = Math.floor(height * dpr);
         if (canvas.width !== targetW || canvas.height !== targetH) {
@@ -363,6 +380,11 @@ export const CandlestickChart = React.memo(
         }
         ctxRef.current = canvas.getContext('2d', { alpha: true });
       };
+
+      // Cache barSpacing whenever user zooms/scrolls (avoids calling .options() every frame!)
+      chart.timeScale().subscribeVisibleLogicalRangeChange(() => {
+        barSpacingRef.current = chart.timeScale().options().barSpacing || 11;
+      });
 
       syncCanvasSize(container.clientWidth, container.clientHeight);
 
@@ -494,24 +516,46 @@ export const CandlestickChart = React.memo(
       populateSeriesFromCache();
     }, [settings.chartStyle, settings.showVolume, theme, asset.id, asset.decimals]);
 
-    // 4. Frame-Paced 60fps Chart Flush + Synchronized HTML5 Canvas Overlay Loop (zero layout reflows)
+    // 4. True 60.0 FPS Bresenham Accumulator Loop
+    // Prevents both 144Hz over-rendering AND the classic 144Hz->48fps VSync aliasing drop
     useEffect(() => {
       let rafId = 0;
-      let frameCount = 0;
+      let renderedFrames = 0;
       let lastFpsSample = performance.now();
+      let lastRafPerf = 0;
+      let accumulator = 0;
+      const FRAME_STEP_MS = 1000 / 60; // Exact 16.6667ms target cadence
 
       const renderOverlay = (nowPerf: number) => {
         rafId = window.requestAnimationFrame(renderOverlay);
 
-        // Update FPS text directly on DOM ref every 500ms (zero React re-render)
-        frameCount++;
+        if (lastRafPerf === 0) {
+          lastRafPerf = nowPerf;
+        } else {
+          const delta = Math.min(100, nowPerf - lastRafPerf);
+          lastRafPerf = nowPerf;
+          accumulator += delta;
+        }
+
+        // Bresenham fixed-step gate with 1.5ms VSync jitter tolerance -> rock-solid 60 FPS on 60Hz, 120Hz & 144Hz!
+        if (accumulator < FRAME_STEP_MS - 1.5) {
+          return;
+        }
+        const dtSec = Math.min(0.1, accumulator / 1000);
+        accumulator = Math.max(0, accumulator - FRAME_STEP_MS);
+        if (accumulator > FRAME_STEP_MS) {
+          accumulator = accumulator % FRAME_STEP_MS;
+        }
+
+        // Measure actual rendered chart FPS every 500ms (zero React re-renders)
+        renderedFrames++;
         if (nowPerf - lastFpsSample >= 500) {
           const measured = Math.min(
-            144,
-            Math.round((frameCount * 1000) / (nowPerf - lastFpsSample))
+            60,
+            Math.round((renderedFrames * 1000) / (nowPerf - lastFpsSample))
           );
           if (fpsRef.current) fpsRef.current.textContent = `${measured} FPS`;
-          frameCount = 0;
+          renderedFrames = 0;
           lastFpsSample = nowPerf;
         }
 
@@ -519,7 +563,7 @@ export const CandlestickChart = React.memo(
         const series = mainSeriesRef.current;
         if (!chart || !series) return;
 
-        // 4A. Smooth 60fps close-price easing + once-per-frame Lightweight Charts flush
+        // 4A. Time-independent 60fps close-price damping + once-per-frame Lightweight Charts flush
         const target = targetPriceRef.current;
         let eased = smoothPriceRef.current;
         const pending = pendingTickRef.current;
@@ -531,9 +575,10 @@ export const CandlestickChart = React.memo(
             priceStepped = true;
           } else {
             const diff = target - eased;
-            const eps = Math.pow(10, -liveDataRef.current.asset.decimals) * 0.25;
+            const eps = Math.pow(10, -liveDataRef.current.asset.decimals) * 0.35;
             if (Math.abs(diff) > eps) {
-              eased += diff * 0.35;
+              const alpha = 1 - Math.exp(-dtSec * 20);
+              eased += diff * alpha;
               priceStepped = true;
             } else if (eased !== target) {
               eased = target;
@@ -587,7 +632,7 @@ export const CandlestickChart = React.memo(
           }
         }
 
-        // 4B. Draw Synchronized Canvas Overlay using cached dimensions (zero getBoundingClientRect reflows!)
+        // 4B. Draw Synchronized Canvas Overlay using cached dimensions & zero allocations
         const canvas = overlayCanvasRef.current;
         const { width, height } = sizeRef.current;
         if (!canvas || width <= 0 || height <= 0) return;
@@ -596,23 +641,21 @@ export const CandlestickChart = React.memo(
         if (!ctx) return;
         ctxRef.current = ctx;
 
-        const dpr = window.devicePixelRatio || 1;
+        const dpr = Math.min(2, window.devicePixelRatio || 1);
         ctx.save();
         ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
         ctx.clearRect(0, 0, width, height);
 
         const {
-          asset: curAsset,
           timeframe: curTf,
           currentPrice: curPrice,
           latestCandle: curCandle,
-          activeTrades: trades,
           selectedDurationSec: selDur,
           theme: curTheme,
         } = liveDataRef.current;
 
         const displayPrice = eased > 0 ? eased : curPrice;
-        const rightScaleW = chart.priceScale('right').width() || 72;
+        const rightScaleW = rightScaleWidthRef.current;
         const plotW = Math.max(0, width - rightScaleW);
         const plotH = Math.max(0, height - 28);
 
@@ -631,7 +674,7 @@ export const CandlestickChart = React.memo(
           ? timeScale.timeToCoordinate((curCandle.time - tfSec) as UTCTimestamp)
           : null;
 
-        let pxPerBar = timeScale.options().barSpacing || 11;
+        let pxPerBar = barSpacingRef.current;
         if (lastCandleX !== null && prevCandleX !== null && lastCandleX - prevCandleX > 1) {
           pxPerBar = lastCandleX - prevCandleX;
         }
@@ -649,7 +692,7 @@ export const CandlestickChart = React.memo(
         };
 
         const livePriceY = displayPrice > 0 ? series.priceToCoordinate(displayPrice) : null;
-        const assetTrades = trades.filter((t) => t.assetId === curAsset.id);
+        const assetTrades = assetTradesRef.current;
 
         // A. Subtle Target Expiration Guide Line (when idle)
         if (curCandle && lastCandleX !== null && assetTrades.length === 0) {

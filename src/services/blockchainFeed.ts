@@ -7,6 +7,7 @@ import { BlockchainSnapshot } from '../types/trading';
 export class BitcoinBlockchainStream {
   private ws: WebSocket | null = null;
   private reconnectTimer: number | null = null;
+  private feePollTimer: number | null = null;
   private destroyed = false;
   private state: BlockchainSnapshot = {
     blockHeight: 0,
@@ -44,8 +45,27 @@ export class BitcoinBlockchainStream {
       }
     })();
 
-    // 2. Live Mempool Blockchain WebSocket
+    // 2. Live Mempool Blockchain WebSocket (blocks only — avoids giant stats payloads on main thread)
     this.openWs(onUpdate);
+
+    // 3. Lightweight 30s fee + mempool count refresh
+    this.feePollTimer = window.setInterval(async () => {
+      if (this.destroyed) return;
+      try {
+        const [feeRes, mempoolRes] = await Promise.all([
+          fetch('https://mempool.space/api/v1/fees/recommended'),
+          fetch('https://mempool.space/api/mempool'),
+        ]);
+        if (this.destroyed) return;
+        const fees = feeRes.ok ? ((await feeRes.json()) as { fastestFee?: number }) : {};
+        const mempool = mempoolRes.ok ? ((await mempoolRes.json()) as { count?: number }) : {};
+        this.state.fastestFee = fees.fastestFee ?? this.state.fastestFee;
+        this.state.mempoolTxCount = mempool.count ?? this.state.mempoolTxCount;
+        onUpdate({ ...this.state });
+      } catch {
+        // Ignore
+      }
+    }, 30000);
   }
 
   private openWs(onUpdate: (snap: BlockchainSnapshot) => void): void {
@@ -57,7 +77,7 @@ export class BitcoinBlockchainStream {
       ws.onopen = () => {
         if (this.destroyed) return;
         this.state.connected = true;
-        ws.send(JSON.stringify({ action: 'want', data: ['blocks', 'stats'] }));
+        ws.send(JSON.stringify({ action: 'want', data: ['blocks'] }));
         onUpdate({ ...this.state });
       };
 
@@ -110,6 +130,10 @@ export class BitcoinBlockchainStream {
 
   stop(): void {
     this.destroyed = true;
+    if (this.feePollTimer !== null) {
+      window.clearInterval(this.feePollTimer);
+      this.feePollTimer = null;
+    }
     if (this.reconnectTimer !== null) {
       window.clearTimeout(this.reconnectTimer);
       this.reconnectTimer = null;
