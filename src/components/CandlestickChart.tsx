@@ -28,17 +28,17 @@ import {
   AlertTriangle,
 } from 'lucide-react';
 import {
-  ActiveTrade,
   Asset,
   Candle,
   ChartStyle,
+  ClosedTrade,
   FeedSource,
+  Position,
   SessionSettings,
-  SettledTrade,
   Timeframe,
   TIMEFRAME_SECONDS,
 } from '../types/trading';
-import { formatCurrency, formatDuration, formatPrice, resolveTheme } from '../data/assets';
+import { formatCurrency, formatPrice, formatQty, resolveTheme } from '../data/assets';
 
 export interface CandlestickChartHandle {
   setHistory: (candles: Candle[]) => void;
@@ -49,9 +49,8 @@ interface CandlestickChartProps {
   asset: Asset;
   timeframe: Timeframe;
   onTimeframeChange: (tf: Timeframe) => void;
-  activeTrades: ActiveTrade[];
-  recentSettlement: SettledTrade | null;
-  selectedDurationSec: number;
+  position: Position | undefined;
+  recentClose: ClosedTrade | null;
   settings: SessionSettings;
   onChartStyleChange: (style: ChartStyle) => void;
   feedSource: FeedSource;
@@ -85,9 +84,8 @@ export const CandlestickChart = React.memo(
       asset,
       timeframe,
       onTimeframeChange,
-      activeTrades,
-      recentSettlement,
-      selectedDurationSec,
+      position,
+      recentClose,
       settings,
       onChartStyleChange,
       feedSource,
@@ -124,25 +122,21 @@ export const CandlestickChart = React.memo(
     const targetPriceRef = useRef<number>(0);
     const smoothPriceRef = useRef<number>(0);
     const isHoveringRef = useRef<boolean>(false);
-    const assetTradesRef = useRef<ActiveTrade[]>([]);
     const liveDataRef = useRef({
       asset,
       timeframe,
       currentPrice: 0,
       latestCandle: null as Candle | null,
-      activeTrades,
-      selectedDurationSec,
+      position,
       theme: resolveTheme(settings.theme),
       chartStyle: settings.chartStyle,
     });
 
     liveDataRef.current.asset = asset;
     liveDataRef.current.timeframe = timeframe;
-    liveDataRef.current.activeTrades = activeTrades;
-    liveDataRef.current.selectedDurationSec = selectedDurationSec;
+    liveDataRef.current.position = position;
     liveDataRef.current.theme = resolveTheme(settings.theme);
     liveDataRef.current.chartStyle = settings.chartStyle;
-    assetTradesRef.current = activeTrades.filter((t) => t.assetId === asset.id);
 
     const theme = resolveTheme(settings.theme);
 
@@ -651,10 +645,11 @@ export const CandlestickChart = React.memo(
         ctx.clearRect(0, 0, width, height);
 
         const {
+          asset: curAsset,
           timeframe: curTf,
           currentPrice: curPrice,
           latestCandle: curCandle,
-          selectedDurationSec: selDur,
+          position: curPos,
           theme: curTheme,
         } = liveDataRef.current;
 
@@ -669,66 +664,14 @@ export const CandlestickChart = React.memo(
 
         const timeScale = chart.timeScale();
         const tfSec = TIMEFRAME_SECONDS[curTf];
-        const nowMs = Date.now();
 
         const lastCandleX = curCandle
           ? timeScale.timeToCoordinate(curCandle.time as UTCTimestamp)
           : null;
-        const prevCandleX = curCandle
-          ? timeScale.timeToCoordinate((curCandle.time - tfSec) as UTCTimestamp)
-          : null;
-
-        let pxPerBar = barSpacingRef.current;
-        if (lastCandleX !== null && prevCandleX !== null && lastCandleX - prevCandleX > 1) {
-          pxPerBar = lastCandleX - prevCandleX;
-        }
-        const pxPerSec = pxPerBar / tfSec;
-
-        const projectTimeToX = (timestampMs: number): number | null => {
-          if (!curCandle || lastCandleX === null) return null;
-          const sec = timestampMs / 1000;
-          const bucket = Math.floor(sec / tfSec) * tfSec;
-          const exactCoord = timeScale.timeToCoordinate(bucket as UTCTimestamp);
-          if (exactCoord !== null) {
-            return exactCoord + (sec - bucket) * pxPerSec;
-          }
-          return lastCandleX + (sec - curCandle.time) * pxPerSec;
-        };
 
         const livePriceY = displayPrice > 0 ? series.priceToCoordinate(displayPrice) : null;
-        const assetTrades = assetTradesRef.current;
 
-        // A. Subtle Target Expiration Guide Line (when idle)
-        if (curCandle && lastCandleX !== null && assetTrades.length === 0) {
-          const previewExpX = projectTimeToX(nowMs + selDur * 1000);
-          if (previewExpX !== null && previewExpX > 16 && previewExpX < plotW - 16) {
-            ctx.save();
-            ctx.setLineDash([3, 5]);
-            ctx.strokeStyle = 'rgba(148, 163, 184, 0.18)';
-            ctx.lineWidth = 1;
-            ctx.beginPath();
-            ctx.moveTo(previewExpX, 42);
-            ctx.lineTo(previewExpX, plotH);
-            ctx.stroke();
-
-            const label = `+${formatDuration(selDur)}`;
-            ctx.font = "600 9.5px 'JetBrains Mono', monospace";
-            const bw = ctx.measureText(label).width + 14;
-            const bx = Math.min(plotW - bw - 8, Math.max(8, previewExpX - bw / 2));
-            drawRoundedRect(ctx, bx, 44, bw, 19, 4);
-            ctx.fillStyle = curTheme.overlayPillBg;
-            ctx.fill();
-            ctx.strokeStyle = curTheme.border;
-            ctx.setLineDash([]);
-            ctx.stroke();
-            ctx.fillStyle = curTheme.textSecondary;
-            ctx.textBaseline = 'middle';
-            ctx.fillText(label, bx + 7, 54);
-            ctx.restore();
-          }
-        }
-
-        // B. Live Price Dashed Ray + Pulsing Beacon
+        // A. Live Price Dashed Ray + Pulsing Beacon
         if (livePriceY !== null && livePriceY >= 0 && livePriceY <= plotH) {
           ctx.save();
           ctx.setLineDash([2, 4]);
@@ -772,162 +715,71 @@ export const CandlestickChart = React.memo(
           }
         }
 
-        // C. Active Trade Overlays (Entry Line, Expiration Line, Floating Live P&L Tag)
-        const placedBadgeYs: number[] = [];
+        // B. Open Position Average Entry Line & Live Unrealized P&L Tag
+        if (curPos && curPos.qty > 0 && curPos.assetId === curAsset.id) {
+          const entryY = series.priceToCoordinate(curPos.avgEntryPrice);
+          if (entryY !== null && entryY >= 0 && entryY <= plotH) {
+            const pnl = (displayPrice - curPos.avgEntryPrice) * curPos.qty;
+            const pnlPct =
+              curPos.avgEntryPrice > 0
+                ? ((displayPrice - curPos.avgEntryPrice) / curPos.avgEntryPrice) * 100
+                : 0;
+            const statusColor = pnl >= 0 ? curTheme.upColor : curTheme.downColor;
 
-        assetTrades.forEach((trade) => {
-          const entryY = series.priceToCoordinate(trade.entryPrice);
-          if (entryY === null) return;
-
-          const isBuy = trade.direction === 'BUY';
-          const isWinning = isBuy ? curPrice > trade.entryPrice : curPrice < trade.entryPrice;
-          const isTie = curPrice === trade.entryPrice;
-          const remainingSec = Math.max(0, (trade.expiryTime - nowMs) / 1000);
-
-          const dirColor = isBuy ? curTheme.upColor : curTheme.downColor;
-          const statusColor = isWinning ? curTheme.upColor : isTie ? '#F59E0B' : curTheme.downColor;
-
-          const rawEntryX = projectTimeToX(trade.entryTime);
-          const entryX = rawEntryX !== null ? Math.max(0, Math.min(plotW, rawEntryX)) : 0;
-          const rawExpiryX = projectTimeToX(trade.expiryTime);
-          const clampedY = Math.max(48, Math.min(plotH - 28, entryY));
-
-          // Shaded profit/loss ribbon between entry and live price
-          if (livePriceY !== null && rawExpiryX !== null) {
-            const zoneStartX = Math.max(0, entryX);
-            const zoneEndX = Math.min(plotW, Math.max(zoneStartX + 4, rawExpiryX));
-            if (zoneEndX > zoneStartX) {
+            // Subtle shaded P&L band between entry and live price
+            if (livePriceY !== null) {
               ctx.save();
               ctx.fillStyle = statusColor;
-              ctx.globalAlpha = 0.065;
-              ctx.fillRect(
-                zoneStartX,
-                Math.min(entryY, livePriceY),
-                zoneEndX - zoneStartX,
-                Math.abs(livePriceY - entryY)
-              );
+              ctx.globalAlpha = 0.06;
+              ctx.fillRect(0, Math.min(entryY, livePriceY), plotW, Math.abs(livePriceY - entryY));
               ctx.restore();
             }
-          }
 
-          // Vertical Expiration Line + Crisp Top Flag
-          if (rawExpiryX !== null && rawExpiryX > 8 && rawExpiryX < plotW - 8) {
+            // Crisp horizontal entry line across plot
             ctx.save();
-            ctx.setLineDash([4, 4]);
-            ctx.strokeStyle = statusColor;
-            ctx.globalAlpha = 0.72;
-            ctx.lineWidth = 1.2;
+            ctx.strokeStyle = curTheme.upColor;
+            ctx.lineWidth = 1.5;
+            ctx.setLineDash([5, 3]);
             ctx.beginPath();
-            ctx.moveTo(rawExpiryX, 66);
-            ctx.lineTo(rawExpiryX, plotH);
+            ctx.moveTo(0, entryY);
+            ctx.lineTo(plotW, entryY);
             ctx.stroke();
+            ctx.restore();
 
-            const flagText = formatDuration(Math.ceil(remainingSec));
-            ctx.setLineDash([]);
-            ctx.globalAlpha = 1;
-            ctx.font = "700 10px 'JetBrains Mono', monospace";
-            const fw = ctx.measureText(flagText).width + 14;
-            const fx = Math.min(plotW - fw - 8, Math.max(8, rawExpiryX - fw / 2));
-            drawRoundedRect(ctx, fx, 44, fw, 21, 4);
+            // Clean position pill anchored to entry line
+            const leftPart = `BUY ${formatQty(curPos.qty, curAsset.qtyDecimals)} ${curAsset.baseSymbol}`;
+            const rightPart = `${formatCurrency(pnl, true)} (${pnlPct >= 0 ? '+' : ''}${pnlPct.toFixed(2)}%)`;
+
+            ctx.save();
+            ctx.font = "700 10.5px 'JetBrains Mono', monospace";
+            const wLeft = ctx.measureText(leftPart).width;
+            const wRight = ctx.measureText(rightPart).width;
+            const pillW = wLeft + wRight + 30;
+            const pillH = 24;
+            const pillX = Math.max(12, plotW - pillW - 14);
+            const pillTop = Math.max(40, Math.min(plotH - pillH - 12, entryY - pillH / 2));
+
+            drawRoundedRect(ctx, pillX, pillTop, pillW, pillH, 5);
             ctx.fillStyle = curTheme.overlayPillBg;
             ctx.fill();
-            ctx.strokeStyle = statusColor;
             ctx.lineWidth = 1.2;
+            ctx.strokeStyle = statusColor;
             ctx.stroke();
 
-            ctx.fillStyle = curTheme.overlayText;
-            ctx.textBaseline = 'middle';
-            ctx.fillText(flagText, fx + 7, 55);
-            ctx.restore();
-          }
-
-          // Horizontal Entry Price Line
-          ctx.save();
-          ctx.strokeStyle = dirColor;
-          ctx.lineWidth = 1.5;
-          ctx.setLineDash([5, 3]);
-          ctx.beginPath();
-          ctx.moveTo(entryX, entryY);
-          ctx.lineTo(plotW, entryY);
-          ctx.stroke();
-          ctx.restore();
-
-          // Entry Anchor Dot
-          if (rawEntryX !== null && rawEntryX >= 0 && rawEntryX <= plotW) {
-            ctx.save();
-            ctx.beginPath();
-            ctx.arc(rawEntryX, entryY, 5, 0, Math.PI * 2);
-            ctx.fillStyle = curTheme.chartBg;
+            drawRoundedRect(ctx, pillX + 1.5, pillTop + 1.5, 3.5, pillH - 3, 2);
+            ctx.fillStyle = curTheme.upColor;
             ctx.fill();
-            ctx.lineWidth = 2.25;
-            ctx.strokeStyle = dirColor;
-            ctx.stroke();
+
+            ctx.textBaseline = 'middle';
+            const textY = pillTop + pillH / 2 + 0.5;
+            ctx.fillStyle = curTheme.overlayText;
+            ctx.fillText(leftPart, pillX + 10, textY);
+            ctx.fillStyle = statusColor;
+            ctx.fillText(rightPart, pillX + 10 + wLeft + 12, textY);
             ctx.restore();
           }
-
-          // Floating Trade Badge (stacked cleanly so badges never collide)
-          let badgeY = clampedY;
-          for (const existingY of placedBadgeYs) {
-            if (Math.abs(badgeY - existingY) < 30) {
-              badgeY = existingY + 32 <= plotH - 22 ? existingY + 32 : existingY - 32;
-            }
-          }
-          placedBadgeYs.push(badgeY);
-
-          const estPnl = isWinning
-            ? trade.amount * (trade.payoutPct / 100)
-            : isTie
-            ? 0
-            : -trade.amount;
-
-          const leftPart = `${trade.direction} ${formatCurrency(trade.amount)}`;
-          const midPart = formatDuration(Math.ceil(remainingSec));
-          const rightPart = isWinning
-            ? `+${formatCurrency(estPnl)}`
-            : isTie
-            ? '$0.00'
-            : formatCurrency(estPnl);
-
-          ctx.save();
-          ctx.font = "700 10.5px 'JetBrains Mono', monospace";
-          const wLeft = ctx.measureText(leftPart).width;
-          const wMid = ctx.measureText(midPart).width;
-          const wRight = ctx.measureText(rightPart).width;
-
-          const pillW = wLeft + wMid + wRight + 40;
-          const pillH = 25;
-          const pillX = Math.max(
-            12,
-            Math.min(plotW - pillW - 14, Math.max(entryX + 12, plotW - pillW - 18))
-          );
-          const pillTop = badgeY - pillH / 2;
-
-          drawRoundedRect(ctx, pillX, pillTop, pillW, pillH, 5);
-          ctx.fillStyle = curTheme.overlayPillBg;
-          ctx.fill();
-          ctx.lineWidth = 1.2;
-          ctx.strokeStyle = statusColor;
-          ctx.stroke();
-
-          // Left Accent Strip
-          drawRoundedRect(ctx, pillX + 1.5, pillTop + 1.5, 3.5, pillH - 3, 2);
-          ctx.fillStyle = dirColor;
-          ctx.fill();
-
-          ctx.textBaseline = 'middle';
-          const textY = pillTop + pillH / 2 + 0.5;
-
-          ctx.fillStyle = curTheme.overlayText;
-          ctx.fillText(leftPart, pillX + 11, textY);
-
-          ctx.fillStyle = curTheme.textSecondary;
-          ctx.fillText(midPart, pillX + 11 + wLeft + 11, textY);
-
-          ctx.fillStyle = statusColor;
-          ctx.fillText(rightPart, pillX + 11 + wLeft + 11 + wMid + 11, textY);
-
-          ctx.restore();
-        });
+        }
+        void tfSec;
 
         ctx.restore();
       };
@@ -1092,40 +944,26 @@ export const CandlestickChart = React.memo(
           </div>
         )}
 
-        {/* Settlement Toast */}
-        {recentSettlement && (
+        {/* Closed Trade Toast */}
+        {recentClose && (
           <div className="pointer-events-none absolute top-13 left-1/2 -translate-x-1/2 z-30 animate-bounce-once">
             <div
-              className="flex items-center gap-2.5 px-3.5 py-2 rounded-md border shadow-lg"
+              className="flex items-center gap-2 px-3.5 py-2 rounded-md border shadow-lg"
               style={{
                 backgroundColor: theme.surface,
-                borderColor:
-                  recentSettlement.outcome === 'WIN'
-                    ? theme.upColor
-                    : recentSettlement.outcome === 'TIE'
-                    ? '#D97706'
-                    : theme.downColor,
+                borderColor: recentClose.pnl >= 0 ? theme.upColor : theme.downColor,
                 color: theme.textPrimary,
               }}
             >
-              {recentSettlement.outcome === 'WIN' ? (
+              {recentClose.pnl >= 0 ? (
                 <Trophy className="w-4 h-4 shrink-0" style={{ color: theme.upColor }} />
               ) : (
                 <XCircle className="w-4 h-4 shrink-0" style={{ color: theme.downColor }} />
               )}
               <span className="text-xs font-bold font-mono tabular-nums">
-                {recentSettlement.symbol} {recentSettlement.direction}{' '}
-                <span
-                  style={{
-                    color:
-                      recentSettlement.outcome === 'WIN'
-                        ? theme.upColor
-                        : recentSettlement.outcome === 'TIE'
-                        ? '#D97706'
-                        : theme.downColor,
-                  }}
-                >
-                  {formatCurrency(recentSettlement.pnl, true)}
+                SOLD {formatQty(recentClose.qty, asset.qtyDecimals)} {recentClose.baseSymbol}{' '}
+                <span style={{ color: recentClose.pnl >= 0 ? theme.upColor : theme.downColor }}>
+                  {formatCurrency(recentClose.pnl, true)}
                 </span>
               </span>
             </div>

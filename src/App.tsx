@@ -1,15 +1,13 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
-  ActiveTrade,
   BlockchainSnapshot,
   ChartStyle,
+  ClosedTrade,
   FeedSource,
+  Position,
   SessionSettings,
-  SettledTrade,
   TickerSnapshot,
   Timeframe,
-  TradeDirection,
-  TradeOutcome,
 } from './types/trading';
 import { WindowState } from './types/electron';
 import { ASSETS, DEFAULT_SETTINGS, resolveTheme } from './data/assets';
@@ -23,11 +21,14 @@ import { HistorySidebar } from './components/HistorySidebar';
 import { SettingsModal } from './components/SettingsModal';
 
 const STORAGE_KEYS = {
-  balance: 'chartly_balance_v2',
-  history: 'chartly_history_v2',
-  settings: 'chartly_settings_v2',
+  balance: 'chartly_spot_balance_v1',
+  positions: 'chartly_spot_positions_v1',
+  history: 'chartly_spot_history_v1',
+  settings: 'chartly_spot_settings_v1',
   pinnedAssets: 'chartly_pinned_v2',
 };
+
+const EMPTY_TICKERS: Record<string, TickerSnapshot> = {};
 
 function loadFromStorage<T>(key: string, fallback: T): T {
   try {
@@ -39,12 +40,9 @@ function loadFromStorage<T>(key: string, fallback: T): T {
   }
 }
 
-const EMPTY_TICKERS: Record<string, TickerSnapshot> = {};
-
 export default function App() {
   const isElectron = typeof window !== 'undefined' && Boolean(window.electronAPI);
 
-  // Persistent Session State
   const [settings, setSettings] = useState<SessionSettings>(() => ({
     ...DEFAULT_SETTINGS,
     ...loadFromStorage<Partial<SessionSettings>>(STORAGE_KEYS.settings, {}),
@@ -52,8 +50,11 @@ export default function App() {
   const [balance, setBalance] = useState<number>(() =>
     loadFromStorage<number>(STORAGE_KEYS.balance, DEFAULT_SETTINGS.startingBalance)
   );
-  const [history, setHistory] = useState<SettledTrade[]>(() =>
-    loadFromStorage<SettledTrade[]>(STORAGE_KEYS.history, [])
+  const [positions, setPositions] = useState<Position[]>(() =>
+    loadFromStorage<Position[]>(STORAGE_KEYS.positions, [])
+  );
+  const [history, setHistory] = useState<ClosedTrade[]>(() =>
+    loadFromStorage<ClosedTrade[]>(STORAGE_KEYS.history, [])
   );
   const [pinnedAssetIds, setPinnedAssetIds] = useState<string[]>(() => {
     const saved = loadFromStorage<string[]>(STORAGE_KEYS.pinnedAssets, [
@@ -66,14 +67,10 @@ export default function App() {
     return valid.length > 0 ? valid : ['BTCUSDT', 'ETHUSDT', 'SOLUSDT', 'BNBUSDT'];
   });
 
-  // Active Workspace State
   const [activeAssetId, setActiveAssetId] = useState<string>('BTCUSDT');
   const [timeframe, setTimeframe] = useState<Timeframe>('15s');
-  const [tradeAmount, setTradeAmount] = useState<number>(100);
-  const [durationSec, setDurationSec] = useState<number>(30);
-  const [activeTrades, setActiveTrades] = useState<ActiveTrade[]>([]);
+  const [qty, setQty] = useState<number>(ASSETS[0].defaultQty);
 
-  // Market Feed UI Metadata (kept decoupled from high-frequency ticks!)
   const [feedSource, setFeedSource] = useState<FeedSource>('connecting');
   const [feedError, setFeedError] = useState<string | null>(null);
   const [isLoadingHistory, setIsLoadingHistory] = useState<boolean>(true);
@@ -86,32 +83,47 @@ export default function App() {
     connected: false,
   });
 
-  // UI & Window State
   const [sidebarOpen, setSidebarOpen] = useState<boolean>(true);
   const [sidebarTab, setSidebarTab] = useState<'active' | 'history'>('active');
   const [settingsOpen, setSettingsOpen] = useState<boolean>(false);
   const [balanceFlash, setBalanceFlash] = useState<'win' | 'loss' | null>(null);
-  const [recentSettlement, setRecentSettlement] = useState<SettledTrade | null>(null);
+  const [recentClose, setRecentClose] = useState<ClosedTrade | null>(null);
   const [windowState, setWindowState] = useState<WindowState>({
     isMaximized: false,
     isFullScreen: false,
     isKiosk: false,
   });
 
-  // Imperative High-Frequency Refs (ZERO React re-render per WebSocket tick!)
   const chartHandleRef = useRef<CandlestickChartHandle | null>(null);
   const livePricesRef = useRef<Record<string, number>>({});
   const pendingActivePriceRef = useRef<{ assetId: string; price: number } | null>(null);
   const orderFlowWindowRef = useRef<{ buys: number; sells: number }>({ buys: 5, sells: 5 });
   const settingsRef = useRef(settings);
   settingsRef.current = settings;
+  const balanceRef = useRef(balance);
+  balanceRef.current = balance;
+  const positionsRef = useRef(positions);
+  positionsRef.current = positions;
 
   const activeAsset = useMemo(
     () => ASSETS.find((a) => a.id === activeAssetId) ?? ASSETS[0],
     [activeAssetId]
   );
-  const activePayoutPct = settings.customPayoutPct ?? activeAsset.payoutPct;
+  const activePosition = useMemo(
+    () => positions.find((p) => p.assetId === activeAsset.id),
+    [positions, activeAsset.id]
+  );
   const theme = resolveTheme(settings.theme);
+
+  // Update default quantity when switching assets
+  const handleSelectAsset = useCallback((assetId: string) => {
+    setActiveAssetId(assetId);
+    const nextAsset = ASSETS.find((a) => a.id === assetId);
+    if (nextAsset) {
+      const held = positionsRef.current.find((p) => p.assetId === assetId);
+      setQty(held ? held.qty : nextAsset.defaultQty);
+    }
+  }, []);
 
   // Local Persistence
   useEffect(() => {
@@ -121,6 +133,14 @@ export default function App() {
       // Ignore
     }
   }, [balance]);
+
+  useEffect(() => {
+    try {
+      localStorage.setItem(STORAGE_KEYS.positions, JSON.stringify(positions));
+    } catch {
+      // Ignore
+    }
+  }, [positions]);
 
   useEffect(() => {
     try {
@@ -146,14 +166,13 @@ export default function App() {
     }
   }, [pinnedAssetIds]);
 
-  // Electron Window State Sync
+  // Window state sync
   useEffect(() => {
     if (!window.electronAPI) return;
     window.electronAPI.getWindowState().then(setWindowState).catch(() => {});
     return window.electronAPI.onWindowStateChange(setWindowState);
   }, []);
 
-  // Browser Fullscreen Sync
   useEffect(() => {
     if (isElectron) return;
     const onFsChange = () => {
@@ -166,7 +185,7 @@ export default function App() {
     return () => document.removeEventListener('fullscreenchange', onFsChange);
   }, [isElectron]);
 
-  // 1. Live Multi-Asset Free Binance 24h Ticker WebSocket (keeps ALL tabs 100% live)
+  // 1. Live Multi-Asset Ticker Stream
   useEffect(() => {
     const multiStream = new CryptoMultiTickerStream();
     multiStream.start(ASSETS, (patch) => {
@@ -178,14 +197,14 @@ export default function App() {
     return () => multiStream.stop();
   }, []);
 
-  // 1B. Live Free Bitcoin Blockchain WebSocket (mempool.space)
+  // 1B. Live Bitcoin Blockchain Stream
   useEffect(() => {
     const chain = new BitcoinBlockchainStream();
     chain.start(setBlockchain);
     return () => chain.stop();
   }, []);
 
-  // 2. Active Asset High-Frequency Live Trade Stream -> Direct Imperative Chart Updates (0 React re-renders per tick!)
+  // 2. Active Asset High-Frequency Trade Stream -> Imperative 60fps Chart Updates
   useEffect(() => {
     const feed = new LiveCryptoMarketFeed();
     setIsLoadingHistory(true);
@@ -209,12 +228,10 @@ export default function App() {
         }
       },
       (event) => {
-        // Imperatively push straight to Lightweight Charts + Canvas at 60fps (no React setState!)
         livePricesRef.current[event.assetId] = event.price;
         pendingActivePriceRef.current = { assetId: event.assetId, price: event.price };
         chartHandleRef.current?.pushTick(event.candle, event.price, event.latencyMs, event.source);
 
-        // Exponential decay real taker order flow ratio
         const flow = orderFlowWindowRef.current;
         const weight = Math.max(0.1, Math.min(5, event.quantity || 1));
         flow.buys = flow.buys * 0.96 + (event.isBuyOrder ? weight : 0);
@@ -229,12 +246,10 @@ export default function App() {
       }
     );
 
-    return () => {
-      feed.disconnect();
-    };
+    return () => feed.disconnect();
   }, [activeAsset.id, timeframe, settings.feedProvider]);
 
-  // 3. Lightweight 2Hz UI Flush for Active Price Readout & Real Order Flow Bar (minimizes React reconciliation!)
+  // 3. Lightweight 2Hz UI Flush for Side Panel Price & Flow
   useEffect(() => {
     const id = window.setInterval(() => {
       const pending = pendingActivePriceRef.current;
@@ -271,76 +286,11 @@ export default function App() {
     return () => window.clearInterval(id);
   }, []);
 
-  // 4. Automatic Expiration & Settlement Engine
   useEffect(() => {
-    if (activeTrades.length === 0) return;
-
-    const timer = window.setInterval(() => {
-      const now = Date.now();
-      const due = activeTrades.filter((t) => t.expiryTime <= now);
-      if (due.length === 0) return;
-
-      setActiveTrades((prev) => prev.filter((t) => t.expiryTime > now));
-
-      let totalReturnCredit = 0;
-      const newlySettled: SettledTrade[] = [];
-
-      due.forEach((trade) => {
-        const closePrice = livePricesRef.current[trade.assetId] ?? trade.entryPrice;
-        let outcome: TradeOutcome = 'LOSS';
-        let returnAmount = 0;
-        let pnl = -trade.amount;
-
-        if (closePrice === trade.entryPrice) {
-          outcome = 'TIE';
-          returnAmount = trade.amount;
-          pnl = 0;
-        } else if (
-          (trade.direction === 'BUY' && closePrice > trade.entryPrice) ||
-          (trade.direction === 'SELL' && closePrice < trade.entryPrice)
-        ) {
-          outcome = 'WIN';
-          pnl = Number((trade.amount * (trade.payoutPct / 100)).toFixed(2));
-          returnAmount = Number((trade.amount + pnl).toFixed(2));
-        }
-
-        totalReturnCredit += returnAmount;
-        newlySettled.push({
-          ...trade,
-          closePrice,
-          outcome,
-          pnl,
-          returnAmount,
-        });
-      });
-
-      if (totalReturnCredit > 0) {
-        setBalance((prev) => Number((prev + totalReturnCredit).toFixed(2)));
-      }
-
-      setHistory((prev) => [...newlySettled, ...prev].slice(0, 200));
-
-      const headline = newlySettled[0];
-      if (headline) {
-        setRecentSettlement(headline);
-        setBalanceFlash(
-          headline.outcome === 'WIN' ? 'win' : headline.outcome === 'LOSS' ? 'loss' : null
-        );
-        if (settingsRef.current.soundEnabled) {
-          if (headline.outcome === 'WIN') soundEngine.playTradeWin();
-          else if (headline.outcome === 'LOSS') soundEngine.playTradeLoss();
-        }
-      }
-    }, 100);
-
-    return () => window.clearInterval(timer);
-  }, [activeTrades]);
-
-  useEffect(() => {
-    if (!recentSettlement) return;
-    const id = window.setTimeout(() => setRecentSettlement(null), 3000);
+    if (!recentClose) return;
+    const id = window.setTimeout(() => setRecentClose(null), 2800);
     return () => window.clearTimeout(id);
-  }, [recentSettlement]);
+  }, [recentClose]);
 
   useEffect(() => {
     if (!balanceFlash) return;
@@ -348,44 +298,105 @@ export default function App() {
     return () => window.clearTimeout(id);
   }, [balanceFlash]);
 
-  const handlePlaceTrade = useCallback(
-    (direction: TradeDirection) => {
-      const entryPrice = livePricesRef.current[activeAsset.id];
-      if (!entryPrice || entryPrice <= 0 || tradeAmount <= 0 || tradeAmount > balance) return;
+  // BUY: Purchase Qty at live price -> opens or adds to position with weighted avg entry
+  const handleBuy = useCallback(
+    (buyQty: number) => {
+      const price = livePricesRef.current[activeAsset.id];
+      if (!price || price <= 0 || buyQty <= 0) return;
+      const cost = buyQty * price;
+      if (cost > balanceRef.current + 0.001) return;
 
-      const now = Date.now();
-      const newTrade: ActiveTrade = {
-        id: `TRD-${now}-${Math.random().toString(36).slice(2, 6).toUpperCase()}`,
-        assetId: activeAsset.id,
-        symbol: activeAsset.symbol,
-        direction,
-        amount: tradeAmount,
-        payoutPct: activePayoutPct,
-        entryPrice,
-        entryTime: now,
-        expiryTime: now + durationSec * 1000,
-        durationSec,
-      };
+      setBalance((prev) => Number(Math.max(0, prev - cost).toFixed(2)));
 
-      setBalance((prev) => Number(Math.max(0, prev - tradeAmount).toFixed(2)));
-      setActiveTrades((prev) => [newTrade, ...prev]);
+      setPositions((prev) => {
+        const existing = prev.find((p) => p.assetId === activeAsset.id);
+        if (!existing) {
+          return [
+            {
+              assetId: activeAsset.id,
+              symbol: activeAsset.symbol,
+              baseSymbol: activeAsset.baseSymbol,
+              qty: buyQty,
+              avgEntryPrice: price,
+              openedAt: Date.now(),
+            },
+            ...prev,
+          ];
+        }
+        const totalQty = existing.qty + buyQty;
+        const avgEntry = (existing.qty * existing.avgEntryPrice + buyQty * price) / totalQty;
+        return prev.map((p) =>
+          p.assetId === activeAsset.id
+            ? { ...p, qty: Number(totalQty.toFixed(8)), avgEntryPrice: avgEntry }
+            : p
+        );
+      });
 
       if (settingsRef.current.soundEnabled) {
-        soundEngine.playOrderPlaced(direction);
+        soundEngine.playOrderPlaced('BUY');
       }
     },
-    [tradeAmount, balance, activeAsset, activePayoutPct, durationSec]
+    [activeAsset]
+  );
+
+  // SELL: Close partial or full held position at live price -> credit proceeds & log realized P&L
+  const handleSellAsset = useCallback((assetId: string, requestedQty: number) => {
+    const pos = positionsRef.current.find((p) => p.assetId === assetId);
+    if (!pos || pos.qty <= 0 || requestedQty <= 0) return;
+
+    const sellPrice = livePricesRef.current[assetId] ?? pos.avgEntryPrice;
+    if (!sellPrice || sellPrice <= 0) return;
+
+    const sellQty = Math.min(pos.qty, requestedQty);
+    const proceeds = sellQty * sellPrice;
+    const pnl = Number(((sellPrice - pos.avgEntryPrice) * sellQty).toFixed(2));
+    const pnlPct =
+      pos.avgEntryPrice > 0 ? ((sellPrice - pos.avgEntryPrice) / pos.avgEntryPrice) * 100 : 0;
+
+    setBalance((prev) => Number((prev + proceeds).toFixed(2)));
+
+    const remaining = Number((pos.qty - sellQty).toFixed(8));
+    setPositions((prev) =>
+      remaining <= 1e-8
+        ? prev.filter((p) => p.assetId !== assetId)
+        : prev.map((p) => (p.assetId === assetId ? { ...p, qty: remaining } : p))
+    );
+
+    const closed: ClosedTrade = {
+      id: `CLS-${Date.now()}-${Math.random().toString(36).slice(2, 6).toUpperCase()}`,
+      assetId: pos.assetId,
+      symbol: pos.symbol,
+      baseSymbol: pos.baseSymbol,
+      qty: sellQty,
+      buyPrice: pos.avgEntryPrice,
+      sellPrice,
+      pnl,
+      pnlPct,
+      closedAt: Date.now(),
+    };
+
+    setHistory((prev) => [closed, ...prev].slice(0, 200));
+    setRecentClose(closed);
+    setBalanceFlash(pnl >= 0 ? 'win' : 'loss');
+
+    if (settingsRef.current.soundEnabled) {
+      if (pnl >= 0) soundEngine.playTradeWin();
+      else soundEngine.playTradeLoss();
+    }
+  }, []);
+
+  const handleSellActive = useCallback(
+    (sellQty: number) => handleSellAsset(activeAsset.id, sellQty),
+    [activeAsset.id, handleSellAsset]
   );
 
   const handleToggleFullScreen = useCallback(async () => {
     if (window.electronAPI) {
       await window.electronAPI.toggleFullScreen();
+    } else if (!document.fullscreenElement) {
+      await document.documentElement.requestFullscreen?.().catch(() => {});
     } else {
-      if (!document.fullscreenElement) {
-        await document.documentElement.requestFullscreen?.().catch(() => {});
-      } else {
-        await document.exitFullscreen?.().catch(() => {});
-      }
+      await document.exitFullscreen?.().catch(() => {});
     }
   }, []);
 
@@ -397,7 +408,6 @@ export default function App() {
     }
   }, [handleToggleFullScreen]);
 
-  // Global Hotkeys
   useEffect(() => {
     const onKeyDown = (e: KeyboardEvent) => {
       const target = e.target as HTMLElement | null;
@@ -432,10 +442,10 @@ export default function App() {
 
       if (e.key.toLowerCase() === 'b') {
         e.preventDefault();
-        handlePlaceTrade('BUY');
+        handleBuy(qty);
       } else if (e.key.toLowerCase() === 's') {
         e.preventDefault();
-        handlePlaceTrade('SELL');
+        handleSellActive(qty);
       } else if (e.key === ',') {
         e.preventDefault();
         setSettingsOpen(true);
@@ -444,7 +454,7 @@ export default function App() {
 
     window.addEventListener('keydown', onKeyDown);
     return () => window.removeEventListener('keydown', onKeyDown);
-  }, [handlePlaceTrade, handleToggleFullScreen, handleToggleKiosk, settingsOpen, windowState]);
+  }, [handleBuy, handleSellActive, qty, handleToggleFullScreen, handleToggleKiosk, settingsOpen, windowState]);
 
   const handleUpdateSettings = useCallback((patch: Partial<SessionSettings>) => {
     setSettings((prev) => ({ ...prev, ...patch }));
@@ -457,9 +467,9 @@ export default function App() {
   const handleResetSession = useCallback((newStartingBalance: number) => {
     setSettings((prev) => ({ ...prev, startingBalance: newStartingBalance }));
     setBalance(newStartingBalance);
-    setActiveTrades([]);
+    setPositions([]);
     setHistory([]);
-    setRecentSettlement(null);
+    setRecentClose(null);
   }, []);
 
   const handleTogglePinAsset = useCallback(
@@ -468,13 +478,13 @@ export default function App() {
         if (prev.includes(assetId)) {
           if (prev.length <= 1) return prev;
           const next = prev.filter((id) => id !== assetId);
-          if (activeAssetId === assetId) setActiveAssetId(next[0]);
+          if (activeAssetId === assetId) handleSelectAsset(next[0]);
           return next;
         }
         return [...prev, assetId];
       });
     },
-    [activeAssetId]
+    [activeAssetId, handleSelectAsset]
   );
 
   const handleQuickTopUp = useCallback(() => {
@@ -496,9 +506,13 @@ export default function App() {
   );
   const handleClearHistory = useCallback(() => setHistory([]), []);
 
-  const totalExposure = useMemo(
-    () => activeTrades.reduce((sum, t) => sum + t.amount, 0),
-    [activeTrades]
+  const totalPositionsValue = useMemo(
+    () =>
+      positions.reduce((sum, p) => {
+        const px = tickers[p.assetId]?.price ?? p.avgEntryPrice;
+        return sum + p.qty * px;
+      }, 0),
+    [positions, tickers]
   );
 
   return (
@@ -510,7 +524,7 @@ export default function App() {
         assets={ASSETS}
         pinnedAssetIds={pinnedAssetIds}
         activeAssetId={activeAsset.id}
-        onSelectAsset={setActiveAssetId}
+        onSelectAsset={handleSelectAsset}
         onTogglePinAsset={handleTogglePinAsset}
         tickers={tickers}
         balance={balance}
@@ -531,15 +545,16 @@ export default function App() {
           onToggleOpen={handleToggleSidebar}
           activeTab={sidebarTab}
           onTabChange={setSidebarTab}
-          activeTrades={activeTrades}
+          positions={positions}
           history={history}
           assets={ASSETS}
-          tickers={activeTrades.length > 0 ? tickers : EMPTY_TICKERS}
+          tickers={positions.length > 0 ? tickers : EMPTY_TICKERS}
           soundEnabled={settings.soundEnabled}
           onToggleSound={handleToggleSound}
           onOpenSettings={handleOpenSettings}
           onClearHistory={handleClearHistory}
-          onSelectAsset={setActiveAssetId}
+          onSelectAsset={handleSelectAsset}
+          onSellPosition={handleSellAsset}
           theme={theme}
         />
 
@@ -548,9 +563,8 @@ export default function App() {
           asset={activeAsset}
           timeframe={timeframe}
           onTimeframeChange={setTimeframe}
-          activeTrades={activeTrades}
-          recentSettlement={recentSettlement}
-          selectedDurationSec={durationSec}
+          position={activePosition}
+          recentClose={recentClose}
           settings={settings}
           onChartStyleChange={handleChartStyleChange}
           feedSource={feedSource}
@@ -562,18 +576,17 @@ export default function App() {
           asset={activeAsset}
           ticker={tickers[activeAsset.id]}
           balance={balance}
-          amount={tradeAmount}
-          onAmountChange={setTradeAmount}
-          durationSec={durationSec}
-          onDurationChange={setDurationSec}
-          payoutPct={activePayoutPct}
-          activeTradesCount={activeTrades.length}
-          totalExposure={totalExposure}
+          qty={qty}
+          onQtyChange={setQty}
+          position={activePosition}
+          totalPositionsValue={totalPositionsValue}
+          openCount={positions.length}
           buyOrderFlowPct={buyOrderFlowPct}
           showSentimentBar={settings.showSentimentBar}
           showBlockchainBar={settings.showBlockchainBar}
           blockchain={blockchain}
-          onPlaceTrade={handlePlaceTrade}
+          onBuy={handleBuy}
+          onSell={handleSellActive}
           theme={theme}
         />
       </main>

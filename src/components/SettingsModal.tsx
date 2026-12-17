@@ -163,31 +163,6 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                 Clear
               </button>
             </div>
-
-            <div className="flex items-center justify-between pt-1">
-              <span style={{ color: theme.textSecondary }}>Payout %</span>
-              <select
-                value={settings.customPayoutPct ?? 'default'}
-                onChange={(e) =>
-                  onUpdateSettings({
-                    customPayoutPct:
-                      e.target.value === 'default' ? null : Number(e.target.value),
-                  })
-                }
-                className="px-2.5 py-1 rounded-md border font-mono outline-none"
-                style={{
-                  backgroundColor: theme.surfaceSubtle,
-                  borderColor: theme.border,
-                  color: theme.textPrimary,
-                }}
-              >
-                <option value="default">Default</option>
-                <option value="80">80%</option>
-                <option value="85">85%</option>
-                <option value="90">90%</option>
-                <option value="95">95%</option>
-              </select>
-            </div>
           </div>
 
           {/* Market Feed */}

@@ -1,27 +1,25 @@
-import React, { useEffect, useState } from 'react';
+import React from 'react';
 import {
   History,
-  Activity,
+  Briefcase,
   PanelLeftClose,
   PanelLeftOpen,
   Volume2,
   VolumeX,
   Settings,
-  ArrowUp,
-  ArrowDown,
   Trash2,
   Download,
 } from 'lucide-react';
-import { ActiveTrade, Asset, SettledTrade, TickerSnapshot } from '../types/trading';
-import { formatCurrency, formatDuration, formatPrice, ThemeTokens } from '../data/assets';
+import { Asset, ClosedTrade, Position, TickerSnapshot } from '../types/trading';
+import { formatCurrency, formatPrice, formatQty, ThemeTokens } from '../data/assets';
 
 interface HistorySidebarProps {
   isOpen: boolean;
   onToggleOpen: () => void;
   activeTab: 'active' | 'history';
   onTabChange: (tab: 'active' | 'history') => void;
-  activeTrades: ActiveTrade[];
-  history: SettledTrade[];
+  positions: Position[];
+  history: ClosedTrade[];
   assets: Asset[];
   tickers: Record<string, TickerSnapshot>;
   soundEnabled: boolean;
@@ -29,6 +27,7 @@ interface HistorySidebarProps {
   onOpenSettings: () => void;
   onClearHistory: () => void;
   onSelectAsset: (assetId: string) => void;
+  onSellPosition: (assetId: string, qty: number) => void;
   theme: ThemeTokens;
 }
 
@@ -37,7 +36,7 @@ export const HistorySidebar: React.FC<HistorySidebarProps> = React.memo(function
   onToggleOpen,
   activeTab,
   onTabChange,
-  activeTrades,
+  positions,
   history,
   assets,
   tickers,
@@ -46,46 +45,26 @@ export const HistorySidebar: React.FC<HistorySidebarProps> = React.memo(function
   onOpenSettings,
   onClearHistory,
   onSelectAsset,
+  onSellPosition,
   theme,
 }) {
-  const [nowMs, setNowMs] = useState(() => Date.now());
-
-  useEffect(() => {
-    if (activeTrades.length === 0) return;
-    const id = window.setInterval(() => setNowMs(Date.now()), 250);
-    return () => window.clearInterval(id);
-  }, [activeTrades.length]);
-
   const assetMap = Object.fromEntries(assets.map((a) => [a.id, a]));
-  const totalWins = history.filter((t) => t.outcome === 'WIN').length;
+  const totalWins = history.filter((t) => t.pnl > 0).length;
   const winRate = history.length > 0 ? Math.round((totalWins / history.length) * 100) : 0;
   const netPnl = history.reduce((sum, t) => sum + t.pnl, 0);
 
   const exportHistoryCsv = () => {
     if (history.length === 0) return;
-    const headers = [
-      'ID',
-      'Asset',
-      'Side',
-      'Amount',
-      'Entry',
-      'Close',
-      'TimerSec',
-      'Result',
-      'PnL',
-      'Time',
-    ];
+    const headers = ['ID', 'Asset', 'Qty', 'BuyPrice', 'SellPrice', 'PnL', 'PnLPct', 'ClosedAt'];
     const rows = history.map((t) => [
       t.id,
       t.symbol,
-      t.direction,
-      t.amount.toFixed(2),
-      t.entryPrice,
-      t.closePrice,
-      t.durationSec,
-      t.outcome,
+      t.qty,
+      t.buyPrice,
+      t.sellPrice,
       t.pnl.toFixed(2),
-      new Date(t.expiryTime).toISOString(),
+      t.pnlPct.toFixed(2),
+      new Date(t.closedAt).toISOString(),
     ]);
     const csv = [headers.join(','), ...rows.map((r) => r.join(','))].join('\n');
     const blob = new Blob([csv], { type: 'text/csv;charset=utf-8;' });
@@ -113,20 +92,20 @@ export const HistorySidebar: React.FC<HistorySidebarProps> = React.memo(function
               if (!isOpen) onToggleOpen();
               onTabChange('active');
             }}
-            title="Open Trades"
+            title="Positions"
             className="relative p-2 rounded-md cursor-pointer"
             style={{
               backgroundColor: isOpen && activeTab === 'active' ? theme.surfaceSubtle : 'transparent',
               color: isOpen && activeTab === 'active' ? theme.textPrimary : theme.textMuted,
             }}
           >
-            <Activity className="w-4 h-4" />
-            {activeTrades.length > 0 && (
+            <Briefcase className="w-4 h-4" />
+            {positions.length > 0 && (
               <span
                 className="absolute -top-0.5 -right-0.5 min-w-[15px] h-[15px] px-1 rounded-full text-[9px] font-bold font-mono flex items-center justify-center text-white"
                 style={{ backgroundColor: theme.accent }}
               >
-                {activeTrades.length}
+                {positions.length}
               </span>
             )}
           </button>
@@ -185,7 +164,7 @@ export const HistorySidebar: React.FC<HistorySidebarProps> = React.memo(function
       {/* Collapsible Drawer */}
       {isOpen && (
         <aside
-          className="w-[258px] h-full border-r flex flex-col overflow-hidden"
+          className="w-[264px] h-full border-r flex flex-col overflow-hidden"
           style={{
             backgroundColor: theme.surface,
             borderColor: theme.border,
@@ -205,7 +184,7 @@ export const HistorySidebar: React.FC<HistorySidebarProps> = React.memo(function
                   color: activeTab === 'active' ? theme.textPrimary : theme.textMuted,
                 }}
               >
-                Open ({activeTrades.length})
+                Positions ({positions.length})
               </button>
               <button
                 onClick={() => onTabChange('history')}
@@ -222,88 +201,74 @@ export const HistorySidebar: React.FC<HistorySidebarProps> = React.memo(function
 
           {activeTab === 'active' ? (
             <div className="flex-1 overflow-y-auto p-2 space-y-2">
-              {activeTrades.length === 0 ? (
+              {positions.length === 0 ? (
                 <div
                   className="h-full flex items-center justify-center text-xs"
                   style={{ color: theme.textMuted }}
                 >
-                  No open trades
+                  No open positions
                 </div>
               ) : (
-                activeTrades.map((trade) => {
-                  const asset = assetMap[trade.assetId];
+                positions.map((pos) => {
+                  const asset = assetMap[pos.assetId];
                   const decimals = asset?.decimals ?? 2;
-                  const currentPrice = tickers[trade.assetId]?.price ?? trade.entryPrice;
-                  const isBuy = trade.direction === 'BUY';
-                  const isWinning = isBuy
-                    ? currentPrice > trade.entryPrice
-                    : currentPrice < trade.entryPrice;
-                  const isTie = currentPrice === trade.entryPrice;
-                  const remainingMs = Math.max(0, trade.expiryTime - nowMs);
-                  const progressPct = Math.max(
-                    0,
-                    Math.min(100, (remainingMs / (trade.durationSec * 1000)) * 100)
-                  );
-                  const projectedPnl = isWinning
-                    ? trade.amount * (trade.payoutPct / 100)
-                    : isTie
-                    ? 0
-                    : -trade.amount;
-                  const statusColor = isWinning
-                    ? theme.upColor
-                    : isTie
-                    ? '#D97706'
-                    : theme.downColor;
+                  const qtyDec = asset?.qtyDecimals ?? 4;
+                  const currentPrice = tickers[pos.assetId]?.price ?? pos.avgEntryPrice;
+                  const pnl = (currentPrice - pos.avgEntryPrice) * pos.qty;
+                  const pnlPct =
+                    pos.avgEntryPrice > 0
+                      ? ((currentPrice - pos.avgEntryPrice) / pos.avgEntryPrice) * 100
+                      : 0;
+                  const isUp = pnl >= 0;
+                  const statusColor = isUp ? theme.upColor : theme.downColor;
 
                   return (
                     <div
-                      key={trade.id}
-                      onClick={() => onSelectAsset(trade.assetId)}
-                      className="p-2.5 rounded-md border cursor-pointer"
+                      key={pos.assetId}
+                      onClick={() => onSelectAsset(pos.assetId)}
+                      className="p-2.5 rounded-md border cursor-pointer space-y-2"
                       style={{
                         backgroundColor: theme.surfaceSubtle,
                         borderColor: theme.border,
                       }}
                     >
-                      <div className="flex items-center justify-between mb-1.5">
-                        <div className="flex items-center gap-1.5">
-                          <span style={{ color: isBuy ? theme.upColor : theme.downColor }}>
-                            {isBuy ? (
-                              <ArrowUp className="w-3.5 h-3.5" />
-                            ) : (
-                              <ArrowDown className="w-3.5 h-3.5" />
-                            )}
-                          </span>
-                          <span className="text-xs font-semibold">{trade.symbol}</span>
+                      <div className="flex items-center justify-between">
+                        <div>
+                          <div className="text-xs font-bold">{pos.symbol}</div>
+                          <div
+                            className="text-[10.5px] font-mono"
+                            style={{ color: theme.textSecondary }}
+                          >
+                            {formatQty(pos.qty, qtyDec)} {pos.baseSymbol} ·{' '}
+                            {formatCurrency(pos.qty * currentPrice)}
+                          </div>
                         </div>
-                        <span className="text-[11px] font-mono font-bold tabular-nums">
-                          {formatDuration(Math.ceil(remainingMs / 1000))}
-                        </span>
+                        <button
+                          onClick={(e) => {
+                            e.stopPropagation();
+                            onSellPosition(pos.assetId, pos.qty);
+                          }}
+                          className="px-2.5 py-1 rounded text-[11px] font-semibold text-white cursor-pointer active:opacity-90"
+                          style={{ backgroundColor: theme.downColor }}
+                        >
+                          Sell
+                        </button>
                       </div>
 
                       <div
-                        className="flex items-center justify-between text-[10.5px] font-mono tabular-nums mb-2"
-                        style={{ color: theme.textSecondary }}
+                        className="flex items-center justify-between text-[10.5px] font-mono tabular-nums pt-1.5 border-t"
+                        style={{ borderColor: theme.border, color: theme.textSecondary }}
                       >
                         <span>
-                          {formatPrice(trade.entryPrice, decimals)} →{' '}
-                          <span style={{ color: statusColor }}>
+                          {formatPrice(pos.avgEntryPrice, decimals)} →{' '}
+                          <span style={{ color: theme.textPrimary }}>
                             {formatPrice(currentPrice, decimals)}
                           </span>
                         </span>
                         <span className="font-bold" style={{ color: statusColor }}>
-                          {formatCurrency(projectedPnl, true)}
+                          {formatCurrency(pnl, true)} ({pnlPct >= 0 ? '+' : ''}
+                          {pnlPct.toFixed(2)}%)
                         </span>
-                      </div>
-
-                      <div
-                        className="h-1 w-full rounded-full overflow-hidden"
-                        style={{ backgroundColor: theme.border }}
-                      >
-                        <div
-                          className="h-full"
-                          style={{ width: `${progressPct}%`, backgroundColor: statusColor }}
-                        />
                       </div>
                     </div>
                   );
@@ -318,7 +283,7 @@ export const HistorySidebar: React.FC<HistorySidebarProps> = React.memo(function
               >
                 <div style={{ borderColor: theme.border }}>
                   <div className="text-[9.5px] uppercase" style={{ color: theme.textMuted }}>
-                    Trades
+                    Closed
                   </div>
                   <div className="text-xs font-mono font-bold mt-0.5">{history.length}</div>
                 </div>
@@ -351,10 +316,10 @@ export const HistorySidebar: React.FC<HistorySidebarProps> = React.memo(function
                   </div>
                 ) : (
                   history.map((trade) => {
-                    const decimals = assetMap[trade.assetId]?.decimals ?? 2;
-                    const isWin = trade.outcome === 'WIN';
-                    const isTie = trade.outcome === 'TIE';
-                    const isBuy = trade.direction === 'BUY';
+                    const asset = assetMap[trade.assetId];
+                    const decimals = asset?.decimals ?? 2;
+                    const qtyDec = asset?.qtyDecimals ?? 4;
+                    const isWin = trade.pnl >= 0;
 
                     return (
                       <div
@@ -364,26 +329,17 @@ export const HistorySidebar: React.FC<HistorySidebarProps> = React.memo(function
                       >
                         <div className="flex items-center justify-between mb-1">
                           <div className="flex items-center gap-1.5">
-                            <span style={{ color: isBuy ? theme.upColor : theme.downColor }}>
-                              {isBuy ? (
-                                <ArrowUp className="w-3 h-3" />
-                              ) : (
-                                <ArrowDown className="w-3 h-3" />
-                              )}
-                            </span>
                             <span className="text-xs font-semibold">{trade.symbol}</span>
                             <span
                               className="text-[10px] font-mono"
                               style={{ color: theme.textMuted }}
                             >
-                              {formatDuration(trade.durationSec)}
+                              {formatQty(trade.qty, qtyDec)} {trade.baseSymbol}
                             </span>
                           </div>
                           <span
                             className="text-xs font-mono font-bold tabular-nums"
-                            style={{
-                              color: isWin ? theme.upColor : isTie ? '#D97706' : theme.downColor,
-                            }}
+                            style={{ color: isWin ? theme.upColor : theme.downColor }}
                           >
                             {formatCurrency(trade.pnl, true)}
                           </span>
@@ -393,13 +349,13 @@ export const HistorySidebar: React.FC<HistorySidebarProps> = React.memo(function
                           style={{ color: theme.textMuted }}
                         >
                           <span>
-                            {formatPrice(trade.entryPrice, decimals)} →{' '}
+                            {formatPrice(trade.buyPrice, decimals)} →{' '}
                             <span style={{ color: theme.textPrimary }}>
-                              {formatPrice(trade.closePrice, decimals)}
+                              {formatPrice(trade.sellPrice, decimals)}
                             </span>
                           </span>
                           <span>
-                            {new Date(trade.expiryTime).toLocaleTimeString([], {
+                            {new Date(trade.closedAt).toLocaleTimeString([], {
                               hour: '2-digit',
                               minute: '2-digit',
                               second: '2-digit',

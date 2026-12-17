@@ -6,11 +6,14 @@ export interface Asset {
   baseSymbol: string;
   displayName: string;
   category: AssetCategory;
-  payoutPct: number;
   decimals: number;
-  binanceSymbol: string; // e.g. 'btcusdt'
-  krakenSymbol: string; // e.g. 'BTC/USD'
-  coinbaseProductId: string; // e.g. 'BTC-USD'
+  qtyDecimals: number;
+  defaultQty: number;
+  qtyStep: number;
+  qtyPresets: number[];
+  binanceSymbol: string;
+  krakenSymbol: string;
+  coinbaseProductId: string;
   badgeColor: string;
 }
 
@@ -34,38 +37,26 @@ export interface Candle {
   volume: number;
 }
 
-export type TradeDirection = 'BUY' | 'SELL';
-
-export interface ActiveTrade {
-  id: string;
+export interface Position {
   assetId: string;
   symbol: string;
-  direction: TradeDirection;
-  amount: number;
-  payoutPct: number;
-  entryPrice: number;
-  entryTime: number; // ms timestamp
-  expiryTime: number; // ms timestamp
-  durationSec: number;
+  baseSymbol: string;
+  qty: number;
+  avgEntryPrice: number;
+  openedAt: number; // ms timestamp
 }
 
-export type TradeOutcome = 'WIN' | 'LOSS' | 'TIE';
-
-export interface SettledTrade {
+export interface ClosedTrade {
   id: string;
   assetId: string;
   symbol: string;
-  direction: TradeDirection;
-  amount: number;
-  payoutPct: number;
-  entryPrice: number;
-  closePrice: number;
-  entryTime: number;
-  expiryTime: number;
-  durationSec: number;
-  outcome: TradeOutcome;
+  baseSymbol: string;
+  qty: number;
+  buyPrice: number;
+  sellPrice: number;
   pnl: number;
-  returnAmount: number;
+  pnlPct: number;
+  closedAt: number;
 }
 
 export type ChartStyle = 'candles' | 'hollow' | 'area';
@@ -85,7 +76,6 @@ export interface SessionSettings {
   soundEnabled: boolean;
   theme: ThemePresetId;
   feedProvider: FeedProvider;
-  customPayoutPct: number | null;
 }
 
 export interface BlockchainSnapshot {
@@ -109,7 +99,7 @@ export interface MarketTickEvent {
   assetId: string;
   price: number;
   quantity: number;
-  isBuyOrder: boolean; // True when taker bought (bullish market order)
+  isBuyOrder: boolean;
   timestampMs: number;
   candle: Candle;
   isNewCandle: boolean;

@@ -7,8 +7,11 @@ export const ASSETS: Asset[] = [
     baseSymbol: 'BTC',
     displayName: 'Bitcoin',
     category: 'Layer 1',
-    payoutPct: 92,
     decimals: 2,
+    qtyDecimals: 4,
+    defaultQty: 0.05,
+    qtyStep: 0.01,
+    qtyPresets: [0.01, 0.05, 0.1, 0.25],
     binanceSymbol: 'btcusdt',
     krakenSymbol: 'BTC/USD',
     coinbaseProductId: 'BTC-USD',
@@ -20,8 +23,11 @@ export const ASSETS: Asset[] = [
     baseSymbol: 'ETH',
     displayName: 'Ethereum',
     category: 'Layer 1',
-    payoutPct: 91,
     decimals: 2,
+    qtyDecimals: 3,
+    defaultQty: 1,
+    qtyStep: 0.25,
+    qtyPresets: [0.25, 0.5, 1, 2],
     binanceSymbol: 'ethusdt',
     krakenSymbol: 'ETH/USD',
     coinbaseProductId: 'ETH-USD',
@@ -33,8 +39,11 @@ export const ASSETS: Asset[] = [
     baseSymbol: 'SOL',
     displayName: 'Solana',
     category: 'Layer 1',
-    payoutPct: 90,
     decimals: 2,
+    qtyDecimals: 2,
+    defaultQty: 10,
+    qtyStep: 1,
+    qtyPresets: [1, 5, 10, 25],
     binanceSymbol: 'solusdt',
     krakenSymbol: 'SOL/USD',
     coinbaseProductId: 'SOL-USD',
@@ -46,8 +55,11 @@ export const ASSETS: Asset[] = [
     baseSymbol: 'BNB',
     displayName: 'BNB',
     category: 'Layer 1',
-    payoutPct: 89,
     decimals: 2,
+    qtyDecimals: 2,
+    defaultQty: 2,
+    qtyStep: 0.5,
+    qtyPresets: [0.5, 1, 2, 5],
     binanceSymbol: 'bnbusdt',
     krakenSymbol: 'BNB/USD',
     coinbaseProductId: 'BTC-USD',
@@ -59,8 +71,11 @@ export const ASSETS: Asset[] = [
     baseSymbol: 'XRP',
     displayName: 'XRP',
     category: 'Payments',
-    payoutPct: 88,
     decimals: 4,
+    qtyDecimals: 0,
+    defaultQty: 500,
+    qtyStep: 100,
+    qtyPresets: [100, 500, 1000, 2500],
     binanceSymbol: 'xrpusdt',
     krakenSymbol: 'XRP/USD',
     coinbaseProductId: 'XRP-USD',
@@ -72,8 +87,11 @@ export const ASSETS: Asset[] = [
     baseSymbol: 'DOGE',
     displayName: 'Dogecoin',
     category: 'Meme',
-    payoutPct: 87,
     decimals: 5,
+    qtyDecimals: 0,
+    defaultQty: 2000,
+    qtyStep: 500,
+    qtyPresets: [500, 1000, 2500, 5000],
     binanceSymbol: 'dogeusdt',
     krakenSymbol: 'DOGE/USD',
     coinbaseProductId: 'DOGE-USD',
@@ -85,8 +103,11 @@ export const ASSETS: Asset[] = [
     baseSymbol: 'AVAX',
     displayName: 'Avalanche',
     category: 'Layer 1',
-    payoutPct: 88,
     decimals: 2,
+    qtyDecimals: 1,
+    defaultQty: 50,
+    qtyStep: 10,
+    qtyPresets: [10, 25, 50, 100],
     binanceSymbol: 'avaxusdt',
     krakenSymbol: 'AVAX/USD',
     coinbaseProductId: 'AVAX-USD',
@@ -98,8 +119,11 @@ export const ASSETS: Asset[] = [
     baseSymbol: 'LINK',
     displayName: 'Chainlink',
     category: 'DeFi',
-    payoutPct: 88,
     decimals: 3,
+    qtyDecimals: 1,
+    defaultQty: 50,
+    qtyStep: 10,
+    qtyPresets: [10, 25, 50, 100],
     binanceSymbol: 'linkusdt',
     krakenSymbol: 'LINK/USD',
     coinbaseProductId: 'LINK-USD',
@@ -193,16 +217,20 @@ export const DEFAULT_SETTINGS: SessionSettings = {
   soundEnabled: false,
   theme: 'dark',
   feedProvider: 'auto',
-  customPayoutPct: null,
 };
-
-export const DURATION_PRESETS = [5, 15, 30, 60, 180, 300];
-export const AMOUNT_PRESETS = [10, 25, 50, 100, 250, 500];
 
 export function formatPrice(price: number, decimals: number): string {
   if (!Number.isFinite(price) || price <= 0) return '—';
   return price.toLocaleString('en-US', {
     minimumFractionDigits: decimals,
+    maximumFractionDigits: decimals,
+  });
+}
+
+export function formatQty(qty: number, decimals: number): string {
+  if (!Number.isFinite(qty)) return '0';
+  return Number(qty.toFixed(decimals)).toLocaleString('en-US', {
+    minimumFractionDigits: 0,
     maximumFractionDigits: decimals,
   });
 }
@@ -224,10 +252,4 @@ export function formatCompactVolume(vol: number): string {
   if (vol >= 1e6) return `$${(vol / 1e6).toFixed(1)}M`;
   if (vol >= 1e3) return `$${(vol / 1e3).toFixed(1)}K`;
   return `$${vol.toFixed(0)}`;
-}
-
-export function formatDuration(seconds: number): string {
-  const mins = Math.floor(seconds / 60);
-  const secs = Math.floor(seconds % 60);
-  return `${String(mins).padStart(2, '0')}:${String(secs).padStart(2, '0')}`;
 }
