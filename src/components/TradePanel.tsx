@@ -7,7 +7,7 @@ import {
   Zap,
   ShieldCheck,
 } from 'lucide-react';
-import { Asset, TickerSnapshot, TradeDirection } from '../types/trading';
+import { Asset, BlockchainSnapshot, TickerSnapshot, TradeDirection } from '../types/trading';
 import {
   AMOUNT_PRESETS,
   DURATION_PRESETS,
@@ -31,6 +31,8 @@ interface TradePanelProps {
   totalExposure: number;
   buyOrderFlowPct: number; // 100% real live exchange taker buy ratio
   showSentimentBar: boolean;
+  showBlockchainBar: boolean;
+  blockchain: BlockchainSnapshot;
   onPlaceTrade: (direction: TradeDirection) => void;
   theme: ThemeTokens;
 }
@@ -48,6 +50,8 @@ export const TradePanel: React.FC<TradePanelProps> = React.memo(function TradePa
   totalExposure,
   buyOrderFlowPct,
   showSentimentBar,
+  showBlockchainBar,
+  blockchain,
   onPlaceTrade,
   theme,
 }) {
@@ -350,9 +354,27 @@ export const TradePanel: React.FC<TradePanelProps> = React.memo(function TradePa
             {activeTradesCount} open • {formatCurrency(totalExposure)}
           </span>
         </div>
+        {showBlockchainBar && blockchain.blockHeight > 0 && (
+          <div className="flex items-center justify-between text-[10px] font-mono tabular-nums text-slate-400 pt-1 border-t border-white/[0.04]">
+            <span className="flex items-center gap-1.5">
+              <span
+                className={`w-1.5 h-1.5 rounded-full ${
+                  blockchain.connected ? 'bg-amber-400' : 'bg-slate-600'
+                }`}
+              />
+              <span>BTC #{blockchain.blockHeight.toLocaleString()}</span>
+            </span>
+            <span>
+              {blockchain.fastestFee} sat/vB
+              {blockchain.mempoolTxCount > 0
+                ? ` • ${(blockchain.mempoolTxCount / 1000).toFixed(1)}k tx`
+                : ''}
+            </span>
+          </div>
+        )}
         <div className="flex items-center gap-1.5 text-[10px] text-slate-500">
           <ShieldCheck className="w-3 h-3 shrink-0" />
-          <span>Live market data • Local mock balance</span>
+          <span>Live exchange + on-chain feeds</span>
         </div>
       </div>
     </aside>

@@ -11,7 +11,13 @@ import {
   Wallet,
   Keyboard,
 } from 'lucide-react';
-import { ChartStyle, FeedSource, SessionSettings, ThemePresetId } from '../types/trading';
+import {
+  ChartStyle,
+  FeedProvider,
+  FeedSource,
+  SessionSettings,
+  ThemePresetId,
+} from '../types/trading';
 import { THEME_PRESETS } from '../data/assets';
 
 interface SettingsModalProps {
@@ -183,19 +189,44 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
               Live Free Crypto Data Feed
             </div>
 
-            <div className="p-3.5 rounded-xl bg-white/[0.025] border border-white/[0.06] flex items-center justify-between gap-3">
-              <div>
-                <div className="text-xs font-semibold text-slate-100">
-                  100% Real Exchange Market Data (Zero API Key)
+            <div className="p-3.5 rounded-xl bg-white/[0.025] border border-white/[0.06] space-y-3">
+              <div className="flex items-center justify-between gap-3">
+                <div>
+                  <div className="text-xs font-semibold text-slate-100">
+                    100% Real Public Exchange WebSockets (Zero API Key)
+                  </div>
+                  <div className="text-[11px] text-slate-400 mt-0.5">
+                    Auto-failover across Binance, Kraken WS v2, and Coinbase + live Bitcoin
+                    mempool.space blockchain stream.
+                  </div>
                 </div>
-                <div className="text-[11px] text-slate-400 mt-0.5">
-                  Binance Public WebSocket & 1s Klines REST with automatic Binance US / Coinbase
-                  Exchange failover.
-                </div>
+                <span className="shrink-0 px-2.5 py-1 rounded-md bg-emerald-500/15 text-emerald-400 text-[10.5px] font-mono font-bold uppercase">
+                  {feedSource}
+                </span>
               </div>
-              <span className="shrink-0 px-2.5 py-1 rounded-md bg-emerald-500/15 text-emerald-400 text-[10.5px] font-mono font-bold uppercase">
-                {feedSource}
-              </span>
+
+              <div className="grid grid-cols-4 gap-1.5">
+                {(
+                  [
+                    { id: 'auto', label: 'Auto' },
+                    { id: 'binance', label: 'Binance WS' },
+                    { id: 'kraken', label: 'Kraken WS' },
+                    { id: 'coinbase', label: 'Coinbase WS' },
+                  ] as { id: FeedProvider; label: string }[]
+                ).map((p) => (
+                  <button
+                    key={p.id}
+                    onClick={() => onUpdateSettings({ feedProvider: p.id })}
+                    className={`py-1.5 rounded-lg text-[11px] font-mono font-semibold border transition-colors cursor-pointer ${
+                      settings.feedProvider === p.id
+                        ? 'bg-blue-600/20 border-blue-500 text-white'
+                        : 'bg-black/25 border-white/[0.06] text-slate-400 hover:text-white'
+                    }`}
+                  >
+                    {p.label}
+                  </button>
+                ))}
+              </div>
             </div>
           </section>
 
@@ -290,6 +321,12 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                   description="Real-time taker Buy vs Sell ratio from the live trade stream"
                   checked={settings.showSentimentBar}
                   onChange={(v) => onUpdateSettings({ showSentimentBar: v })}
+                />
+                <ToggleRow
+                  label="Live Bitcoin Blockchain Stream"
+                  description="Real-time block height, sat/vB fees & mempool via mempool.space WS"
+                  checked={settings.showBlockchainBar}
+                  onChange={(v) => onUpdateSettings({ showBlockchainBar: v })}
                 />
                 <ToggleRow
                   label="Audio Execution Cues"

@@ -1,6 +1,7 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   ActiveTrade,
+  BlockchainSnapshot,
   ChartStyle,
   FeedSource,
   SessionSettings,
@@ -13,6 +14,7 @@ import {
 import { WindowState } from './types/electron';
 import { ASSETS, DEFAULT_SETTINGS, THEME_PRESETS } from './data/assets';
 import { CryptoMultiTickerStream, LiveCryptoMarketFeed } from './services/marketFeed';
+import { BitcoinBlockchainStream } from './services/blockchainFeed';
 import { soundEngine } from './services/sound';
 import { TopBar } from './components/TopBar';
 import { CandlestickChart, CandlestickChartHandle } from './components/CandlestickChart';
@@ -75,6 +77,12 @@ export default function App() {
   const [isLoadingHistory, setIsLoadingHistory] = useState<boolean>(true);
   const [tickers, setTickers] = useState<Record<string, TickerSnapshot>>({});
   const [buyOrderFlowPct, setBuyOrderFlowPct] = useState<number>(52);
+  const [blockchain, setBlockchain] = useState<BlockchainSnapshot>({
+    blockHeight: 0,
+    fastestFee: 0,
+    mempoolTxCount: 0,
+    connected: false,
+  });
 
   // UI & Window State
   const [sidebarOpen, setSidebarOpen] = useState<boolean>(true);
@@ -168,6 +176,13 @@ export default function App() {
     return () => multiStream.stop();
   }, []);
 
+  // 1B. Live Free Bitcoin Blockchain WebSocket (mempool.space)
+  useEffect(() => {
+    const chain = new BitcoinBlockchainStream();
+    chain.start(setBlockchain);
+    return () => chain.stop();
+  }, []);
+
   // 2. Active Asset High-Frequency Live Trade Stream -> Direct Imperative Chart Updates (0 React re-renders per tick!)
   useEffect(() => {
     const feed = new LiveCryptoMarketFeed();
@@ -178,6 +193,7 @@ export default function App() {
     feed.connect(
       activeAsset,
       timeframe,
+      settings.feedProvider,
       (seedCandles, source) => {
         setIsLoadingHistory(false);
         setFeedSource(source);
@@ -214,7 +230,7 @@ export default function App() {
     return () => {
       feed.disconnect();
     };
-  }, [activeAsset.id, timeframe]);
+  }, [activeAsset.id, timeframe, settings.feedProvider]);
 
   // 3. Throttled 4Hz UI Flush for Active Price Readout & Real Order Flow Bar (keeps UI buttery fast!)
   useEffect(() => {
@@ -546,6 +562,8 @@ export default function App() {
           totalExposure={totalExposure}
           buyOrderFlowPct={buyOrderFlowPct}
           showSentimentBar={settings.showSentimentBar}
+          showBlockchainBar={settings.showBlockchainBar}
+          blockchain={blockchain}
           onPlaceTrade={handlePlaceTrade}
           theme={theme}
         />

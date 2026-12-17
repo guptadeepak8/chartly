@@ -9,6 +9,7 @@ export interface Asset {
   payoutPct: number;
   decimals: number;
   binanceSymbol: string; // e.g. 'btcusdt'
+  krakenSymbol: string; // e.g. 'BTC/USD'
   coinbaseProductId: string; // e.g. 'BTC-USD'
   badgeColor: string;
 }
@@ -69,7 +70,8 @@ export interface SettledTrade {
 
 export type ChartStyle = 'candles' | 'hollow' | 'area';
 export type ThemePresetId = 'obsidian' | 'midnight' | 'carbon';
-export type FeedSource = 'binance' | 'binance-us' | 'coinbase' | 'connecting' | 'error';
+export type FeedProvider = 'auto' | 'binance' | 'kraken' | 'coinbase';
+export type FeedSource = 'binance' | 'binance-us' | 'kraken' | 'coinbase' | 'connecting' | 'error';
 
 export interface SessionSettings {
   startingBalance: number;
@@ -79,9 +81,18 @@ export interface SessionSettings {
   showOhlcHud: boolean;
   showPerformanceHud: boolean;
   showSentimentBar: boolean;
+  showBlockchainBar: boolean;
   soundEnabled: boolean;
   theme: ThemePresetId;
+  feedProvider: FeedProvider;
   customPayoutPct: number | null;
+}
+
+export interface BlockchainSnapshot {
+  blockHeight: number;
+  fastestFee: number;
+  mempoolTxCount: number;
+  connected: boolean;
 }
 
 export interface TickerSnapshot {

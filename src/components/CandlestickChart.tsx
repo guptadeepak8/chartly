@@ -906,6 +906,8 @@ export const CandlestickChart = React.memo(
         ? 'BINANCE LIVE'
         : feedSource === 'binance-us'
         ? 'BINANCE US'
+        : feedSource === 'kraken'
+        ? 'KRAKEN LIVE'
         : feedSource === 'coinbase'
         ? 'COINBASE LIVE'
         : feedSource === 'error'
@@ -994,6 +996,7 @@ export const CandlestickChart = React.memo(
                     className={`w-1.5 h-1.5 rounded-full ${
                       feedSource === 'binance' ||
                       feedSource === 'binance-us' ||
+                      feedSource === 'kraken' ||
                       feedSource === 'coinbase'
                         ? 'bg-emerald-400'
                         : feedSource === 'error'
