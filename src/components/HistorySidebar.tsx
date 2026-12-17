@@ -1,14 +1,14 @@
 import React, { useEffect, useState } from 'react';
 import {
   History,
-  Flame,
+  Activity,
   PanelLeftClose,
   PanelLeftOpen,
   Volume2,
   VolumeX,
   Settings,
-  ArrowUpRight,
-  ArrowDownRight,
+  ArrowUp,
+  ArrowDown,
   Trash2,
   Download,
 } from 'lucide-react';
@@ -66,14 +66,14 @@ export const HistorySidebar: React.FC<HistorySidebarProps> = React.memo(function
     const headers = [
       'ID',
       'Asset',
-      'Direction',
-      'Stake',
-      'EntryPrice',
-      'ClosePrice',
-      'DurationSec',
-      'Outcome',
+      'Side',
+      'Amount',
+      'Entry',
+      'Close',
+      'TimerSec',
+      'Result',
       'PnL',
-      'SettledAt',
+      'Time',
     ];
     const rows = history.map((t) => [
       t.id,
@@ -92,16 +92,16 @@ export const HistorySidebar: React.FC<HistorySidebarProps> = React.memo(function
     const url = URL.createObjectURL(blob);
     const link = document.createElement('a');
     link.href = url;
-    link.download = `chartly-session-${new Date().toISOString().slice(0, 10)}.csv`;
+    link.download = `chartly-history-${new Date().toISOString().slice(0, 10)}.csv`;
     link.click();
     URL.revokeObjectURL(url);
   };
 
   return (
-    <div className="flex h-full shrink-0">
-      {/* Compact 48px Icon Rail */}
+    <div className="flex h-full shrink-0" style={{ color: theme.textPrimary }}>
+      {/* Left Icon Rail */}
       <nav
-        className="w-12 h-full border-r flex flex-col items-center justify-between py-2.5 shrink-0"
+        className="w-11 h-full border-r flex flex-col items-center justify-between py-2.5 shrink-0"
         style={{
           backgroundColor: theme.surface,
           borderColor: theme.border,
@@ -113,16 +113,19 @@ export const HistorySidebar: React.FC<HistorySidebarProps> = React.memo(function
               if (!isOpen) onToggleOpen();
               onTabChange('active');
             }}
-            title="Active Trades"
-            className={`relative p-2 rounded-lg transition-colors cursor-pointer ${
-              isOpen && activeTab === 'active'
-                ? 'bg-white/[0.1] text-white'
-                : 'text-slate-500 hover:text-slate-200 hover:bg-white/[0.05]'
-            }`}
+            title="Open Trades"
+            className="relative p-2 rounded-md cursor-pointer"
+            style={{
+              backgroundColor: isOpen && activeTab === 'active' ? theme.surfaceSubtle : 'transparent',
+              color: isOpen && activeTab === 'active' ? theme.textPrimary : theme.textMuted,
+            }}
           >
-            <Flame className="w-4 h-4" />
+            <Activity className="w-4 h-4" />
             {activeTrades.length > 0 && (
-              <span className="absolute -top-1 -right-1 min-w-[16px] h-[16px] px-1 rounded-full bg-emerald-400 text-[#051811] text-[9.5px] font-extrabold font-mono flex items-center justify-center">
+              <span
+                className="absolute -top-0.5 -right-0.5 min-w-[15px] h-[15px] px-1 rounded-full text-[9px] font-bold font-mono flex items-center justify-center text-white"
+                style={{ backgroundColor: theme.accent }}
+              >
                 {activeTrades.length}
               </span>
             )}
@@ -133,20 +136,22 @@ export const HistorySidebar: React.FC<HistorySidebarProps> = React.memo(function
               if (!isOpen) onToggleOpen();
               onTabChange('history');
             }}
-            title="Session History"
-            className={`p-2 rounded-lg transition-colors cursor-pointer ${
-              isOpen && activeTab === 'history'
-                ? 'bg-white/[0.1] text-white'
-                : 'text-slate-500 hover:text-slate-200 hover:bg-white/[0.05]'
-            }`}
+            title="History"
+            className="p-2 rounded-md cursor-pointer"
+            style={{
+              backgroundColor:
+                isOpen && activeTab === 'history' ? theme.surfaceSubtle : 'transparent',
+              color: isOpen && activeTab === 'history' ? theme.textPrimary : theme.textMuted,
+            }}
           >
             <History className="w-4 h-4" />
           </button>
 
           <button
             onClick={onToggleOpen}
-            title={isOpen ? 'Collapse Drawer' : 'Expand Drawer'}
-            className="p-2 rounded-lg text-slate-500 hover:text-slate-200 hover:bg-white/[0.05] transition-colors cursor-pointer mt-1"
+            title={isOpen ? 'Collapse' : 'Expand'}
+            className="p-2 rounded-md cursor-pointer mt-1"
+            style={{ color: theme.textMuted }}
           >
             {isOpen ? (
               <PanelLeftClose className="w-4 h-4" />
@@ -159,76 +164,70 @@ export const HistorySidebar: React.FC<HistorySidebarProps> = React.memo(function
         <div className="flex flex-col items-center gap-1.5">
           <button
             onClick={onToggleSound}
-            title={soundEnabled ? 'Mute Sound' : 'Enable Sound'}
-            className="p-2 rounded-lg text-slate-500 hover:text-slate-200 hover:bg-white/[0.05] transition-colors cursor-pointer"
+            title={soundEnabled ? 'Mute' : 'Sound'}
+            className="p-2 rounded-md cursor-pointer"
+            style={{ color: theme.textMuted }}
           >
             {soundEnabled ? <Volume2 className="w-4 h-4" /> : <VolumeX className="w-4 h-4" />}
           </button>
 
           <button
             onClick={onOpenSettings}
-            title="Session Settings"
-            className="p-2 rounded-lg text-slate-500 hover:text-slate-200 hover:bg-white/[0.05] transition-colors cursor-pointer"
+            title="Settings"
+            className="p-2 rounded-md cursor-pointer"
+            style={{ color: theme.textMuted }}
           >
             <Settings className="w-4 h-4" />
           </button>
         </div>
       </nav>
 
-      {/* Sleek Collapsible Trades / History Drawer */}
+      {/* Collapsible Drawer */}
       {isOpen && (
         <aside
-          className="w-[268px] h-full border-r flex flex-col overflow-hidden"
+          className="w-[258px] h-full border-r flex flex-col overflow-hidden"
           style={{
             backgroundColor: theme.surface,
             borderColor: theme.border,
           }}
         >
-          {/* Segmented Tab Header */}
-          <div className="p-2.5 border-b border-white/[0.06]">
-            <div className="grid grid-cols-2 p-0.5 rounded-lg bg-white/[0.04]">
+          {/* Tabs */}
+          <div className="p-2 border-b" style={{ borderColor: theme.border }}>
+            <div
+              className="grid grid-cols-2 p-0.5 rounded-md"
+              style={{ backgroundColor: theme.surfaceSubtle }}
+            >
               <button
                 onClick={() => onTabChange('active')}
-                className={`py-1.5 rounded-md text-[11.5px] font-semibold transition-colors flex items-center justify-center gap-1.5 cursor-pointer ${
-                  activeTab === 'active'
-                    ? 'bg-white/[0.1] text-white'
-                    : 'text-slate-400 hover:text-slate-200'
-                }`}
+                className="py-1.5 rounded text-[11.5px] font-semibold cursor-pointer"
+                style={{
+                  backgroundColor: activeTab === 'active' ? theme.surface : 'transparent',
+                  color: activeTab === 'active' ? theme.textPrimary : theme.textMuted,
+                }}
               >
-                <span>Open</span>
-                {activeTrades.length > 0 && (
-                  <span className="px-1.5 rounded-full bg-emerald-500/20 text-emerald-400 text-[10px] font-mono font-bold">
-                    {activeTrades.length}
-                  </span>
-                )}
+                Open ({activeTrades.length})
               </button>
               <button
                 onClick={() => onTabChange('history')}
-                className={`py-1.5 rounded-md text-[11.5px] font-semibold transition-colors flex items-center justify-center gap-1.5 cursor-pointer ${
-                  activeTab === 'history'
-                    ? 'bg-white/[0.1] text-white'
-                    : 'text-slate-400 hover:text-slate-200'
-                }`}
+                className="py-1.5 rounded text-[11.5px] font-semibold cursor-pointer"
+                style={{
+                  backgroundColor: activeTab === 'history' ? theme.surface : 'transparent',
+                  color: activeTab === 'history' ? theme.textPrimary : theme.textMuted,
+                }}
               >
-                <span>History</span>
-                <span className="text-[10px] font-mono text-slate-500">{history.length}</span>
+                History ({history.length})
               </button>
             </div>
           </div>
 
           {activeTab === 'active' ? (
-            <div className="flex-1 overflow-y-auto p-2.5 space-y-2">
+            <div className="flex-1 overflow-y-auto p-2 space-y-2">
               {activeTrades.length === 0 ? (
-                <div className="h-full flex flex-col items-center justify-center text-center px-5">
-                  <div className="w-9 h-9 rounded-xl bg-white/[0.04] flex items-center justify-center mb-2.5">
-                    <Flame className="w-4 h-4 text-slate-500" />
-                  </div>
-                  <p className="text-xs font-semibold text-slate-300">No Open Positions</p>
-                  <p className="text-[11px] text-slate-500 mt-1 leading-relaxed">
-                    Click <span className="text-emerald-400 font-semibold">HIGHER</span> or{' '}
-                    <span className="text-rose-400 font-semibold">LOWER</span> to plot an active
-                    countdown trade on the live chart.
-                  </p>
+                <div
+                  className="h-full flex items-center justify-center text-xs"
+                  style={{ color: theme.textMuted }}
+                >
+                  No open trades
                 </div>
               ) : (
                 activeTrades.map((trade) => {
@@ -250,71 +249,60 @@ export const HistorySidebar: React.FC<HistorySidebarProps> = React.memo(function
                     : isTie
                     ? 0
                     : -trade.amount;
+                  const statusColor = isWinning
+                    ? theme.upColor
+                    : isTie
+                    ? '#D97706'
+                    : theme.downColor;
 
                   return (
                     <div
                       key={trade.id}
                       onClick={() => onSelectAsset(trade.assetId)}
-                      className={`p-2.5 rounded-lg border transition-colors cursor-pointer ${
-                        isWinning
-                          ? 'bg-emerald-500/[0.06] border-emerald-500/25'
-                          : isTie
-                          ? 'bg-amber-500/[0.05] border-amber-500/25'
-                          : 'bg-rose-500/[0.06] border-rose-500/25'
-                      }`}
+                      className="p-2.5 rounded-md border cursor-pointer"
+                      style={{
+                        backgroundColor: theme.surfaceSubtle,
+                        borderColor: theme.border,
+                      }}
                     >
                       <div className="flex items-center justify-between mb-1.5">
                         <div className="flex items-center gap-1.5">
-                          <span
-                            className={`p-0.5 rounded ${
-                              isBuy
-                                ? 'bg-emerald-500/20 text-emerald-400'
-                                : 'bg-rose-500/20 text-rose-400'
-                            }`}
-                          >
+                          <span style={{ color: isBuy ? theme.upColor : theme.downColor }}>
                             {isBuy ? (
-                              <ArrowUpRight className="w-3.5 h-3.5" />
+                              <ArrowUp className="w-3.5 h-3.5" />
                             ) : (
-                              <ArrowDownRight className="w-3.5 h-3.5" />
+                              <ArrowDown className="w-3.5 h-3.5" />
                             )}
                           </span>
-                          <span className="text-xs font-bold text-white">{trade.symbol}</span>
+                          <span className="text-xs font-semibold">{trade.symbol}</span>
                         </div>
-                        <span className="text-[11px] font-mono font-bold tabular-nums text-slate-100">
+                        <span className="text-[11px] font-mono font-bold tabular-nums">
                           {formatDuration(Math.ceil(remainingMs / 1000))}
                         </span>
                       </div>
 
-                      <div className="flex items-center justify-between text-[10.5px] font-mono tabular-nums text-slate-400 mb-2">
+                      <div
+                        className="flex items-center justify-between text-[10.5px] font-mono tabular-nums mb-2"
+                        style={{ color: theme.textSecondary }}
+                      >
                         <span>
                           {formatPrice(trade.entryPrice, decimals)} →{' '}
-                          <span className={isWinning ? 'text-emerald-400' : 'text-rose-400'}>
+                          <span style={{ color: statusColor }}>
                             {formatPrice(currentPrice, decimals)}
                           </span>
                         </span>
-                        <span
-                          className={`font-bold ${
-                            isWinning
-                              ? 'text-emerald-400'
-                              : isTie
-                              ? 'text-amber-300'
-                              : 'text-rose-400'
-                          }`}
-                        >
+                        <span className="font-bold" style={{ color: statusColor }}>
                           {formatCurrency(projectedPnl, true)}
                         </span>
                       </div>
 
-                      <div className="h-1 w-full rounded-full bg-white/[0.08] overflow-hidden">
+                      <div
+                        className="h-1 w-full rounded-full overflow-hidden"
+                        style={{ backgroundColor: theme.border }}
+                      >
                         <div
-                          className={`h-full transition-all duration-200 ${
-                            isWinning
-                              ? 'bg-emerald-400'
-                              : isTie
-                              ? 'bg-amber-400'
-                              : 'bg-rose-500'
-                          }`}
-                          style={{ width: `${progressPct}%` }}
+                          className="h-full"
+                          style={{ width: `${progressPct}%`, backgroundColor: statusColor }}
                         />
                       </div>
                     </div>
@@ -324,46 +312,42 @@ export const HistorySidebar: React.FC<HistorySidebarProps> = React.memo(function
             </div>
           ) : (
             <div className="flex-1 flex flex-col overflow-hidden">
-              {/* Minimal KPI Summary Bar */}
-              <div className="grid grid-cols-3 border-b border-white/[0.06] divide-x divide-white/[0.06] text-center py-2">
-                <div>
-                  <div className="text-[9px] uppercase tracking-wider text-slate-500 font-semibold">
+              <div
+                className="grid grid-cols-3 border-b divide-x text-center py-2"
+                style={{ borderColor: theme.border }}
+              >
+                <div style={{ borderColor: theme.border }}>
+                  <div className="text-[9.5px] uppercase" style={{ color: theme.textMuted }}>
                     Trades
                   </div>
-                  <div className="text-xs font-mono font-bold text-white mt-0.5">
-                    {history.length}
-                  </div>
+                  <div className="text-xs font-mono font-bold mt-0.5">{history.length}</div>
                 </div>
-                <div>
-                  <div className="text-[9px] uppercase tracking-wider text-slate-500 font-semibold">
-                    Win Rate
+                <div style={{ borderColor: theme.border }}>
+                  <div className="text-[9.5px] uppercase" style={{ color: theme.textMuted }}>
+                    Win
                   </div>
-                  <div className="text-xs font-mono font-bold text-blue-400 mt-0.5">{winRate}%</div>
+                  <div className="text-xs font-mono font-bold mt-0.5">{winRate}%</div>
                 </div>
-                <div>
-                  <div className="text-[9px] uppercase tracking-wider text-slate-500 font-semibold">
-                    Net P&L
+                <div style={{ borderColor: theme.border }}>
+                  <div className="text-[9.5px] uppercase" style={{ color: theme.textMuted }}>
+                    P&L
                   </div>
                   <div
-                    className={`text-xs font-mono font-bold mt-0.5 px-1 truncate ${
-                      netPnl >= 0 ? 'text-emerald-400' : 'text-rose-400'
-                    }`}
+                    className="text-xs font-mono font-bold mt-0.5 px-1 truncate"
+                    style={{ color: netPnl >= 0 ? theme.upColor : theme.downColor }}
                   >
                     {formatCurrency(netPnl, true)}
                   </div>
                 </div>
               </div>
 
-              <div className="flex-1 overflow-y-auto divide-y divide-white/[0.04]">
+              <div className="flex-1 overflow-y-auto divide-y" style={{ borderColor: theme.border }}>
                 {history.length === 0 ? (
-                  <div className="h-full flex flex-col items-center justify-center text-center px-5">
-                    <div className="w-9 h-9 rounded-xl bg-white/[0.04] flex items-center justify-center mb-2.5">
-                      <History className="w-4 h-4 text-slate-500" />
-                    </div>
-                    <p className="text-xs font-semibold text-slate-300">No History Yet</p>
-                    <p className="text-[11px] text-slate-500 mt-1">
-                      Settled trades log here automatically upon expiration.
-                    </p>
+                  <div
+                    className="h-full flex items-center justify-center text-xs"
+                    style={{ color: theme.textMuted }}
+                  >
+                    No trade history
                   </div>
                 ) : (
                   history.map((trade) => {
@@ -375,44 +359,42 @@ export const HistorySidebar: React.FC<HistorySidebarProps> = React.memo(function
                     return (
                       <div
                         key={trade.id}
-                        className="px-3 py-2.5 hover:bg-white/[0.025] transition-colors"
+                        className="px-3 py-2.5"
+                        style={{ borderColor: theme.border }}
                       >
                         <div className="flex items-center justify-between mb-1">
                           <div className="flex items-center gap-1.5">
-                            <span
-                              className={`p-0.5 rounded ${
-                                isBuy
-                                  ? 'bg-emerald-500/15 text-emerald-400'
-                                  : 'bg-rose-500/15 text-rose-400'
-                              }`}
-                            >
+                            <span style={{ color: isBuy ? theme.upColor : theme.downColor }}>
                               {isBuy ? (
-                                <ArrowUpRight className="w-3 h-3" />
+                                <ArrowUp className="w-3 h-3" />
                               ) : (
-                                <ArrowDownRight className="w-3 h-3" />
+                                <ArrowDown className="w-3 h-3" />
                               )}
                             </span>
-                            <span className="text-xs font-bold text-slate-100">{trade.symbol}</span>
-                            <span className="text-[10px] font-mono text-slate-500">
+                            <span className="text-xs font-semibold">{trade.symbol}</span>
+                            <span
+                              className="text-[10px] font-mono"
+                              style={{ color: theme.textMuted }}
+                            >
                               {formatDuration(trade.durationSec)}
                             </span>
                           </div>
                           <span
-                            className={`text-xs font-mono font-bold tabular-nums ${
-                              isWin
-                                ? 'text-emerald-400'
-                                : isTie
-                                ? 'text-amber-300'
-                                : 'text-rose-400'
-                            }`}
+                            className="text-xs font-mono font-bold tabular-nums"
+                            style={{
+                              color: isWin ? theme.upColor : isTie ? '#D97706' : theme.downColor,
+                            }}
                           >
                             {formatCurrency(trade.pnl, true)}
                           </span>
                         </div>
-                        <div className="flex items-center justify-between text-[10px] font-mono tabular-nums text-slate-500">
+                        <div
+                          className="flex items-center justify-between text-[10px] font-mono tabular-nums"
+                          style={{ color: theme.textMuted }}
+                        >
                           <span>
                             {formatPrice(trade.entryPrice, decimals)} →{' '}
-                            <span className="text-slate-300">
+                            <span style={{ color: theme.textPrimary }}>
                               {formatPrice(trade.closePrice, decimals)}
                             </span>
                           </span>
@@ -431,17 +413,22 @@ export const HistorySidebar: React.FC<HistorySidebarProps> = React.memo(function
               </div>
 
               {history.length > 0 && (
-                <div className="p-2 border-t border-white/[0.06] flex items-center gap-1.5">
+                <div
+                  className="p-2 border-t flex items-center gap-1.5"
+                  style={{ borderColor: theme.border }}
+                >
                   <button
                     onClick={exportHistoryCsv}
-                    className="flex-1 flex items-center justify-center gap-1.5 py-1.5 rounded-lg bg-white/[0.05] hover:bg-white/[0.1] text-slate-200 text-[11px] font-semibold transition-colors cursor-pointer"
+                    className="flex-1 flex items-center justify-center gap-1.5 py-1.5 rounded text-[11px] font-medium cursor-pointer"
+                    style={{ backgroundColor: theme.surfaceSubtle, color: theme.textPrimary }}
                   >
                     <Download className="w-3.5 h-3.5" />
-                    CSV
+                    Export CSV
                   </button>
                   <button
                     onClick={onClearHistory}
-                    className="flex items-center justify-center gap-1 px-3 py-1.5 rounded-lg bg-rose-500/12 hover:bg-rose-500/20 text-rose-300 text-[11px] font-semibold transition-colors cursor-pointer"
+                    className="flex items-center justify-center gap-1 px-3 py-1.5 rounded text-[11px] font-medium cursor-pointer"
+                    style={{ color: theme.downColor, backgroundColor: theme.surfaceSubtle }}
                   >
                     <Trash2 className="w-3.5 h-3.5" />
                     Clear

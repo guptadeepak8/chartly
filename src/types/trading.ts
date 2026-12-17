@@ -69,7 +69,7 @@ export interface SettledTrade {
 }
 
 export type ChartStyle = 'candles' | 'hollow' | 'area';
-export type ThemePresetId = 'obsidian' | 'midnight' | 'carbon';
+export type ThemePresetId = 'dark' | 'light';
 export type FeedProvider = 'auto' | 'binance' | 'kraken' | 'coinbase';
 export type FeedSource = 'binance' | 'binance-us' | 'kraken' | 'coinbase' | 'connecting' | 'error';
 

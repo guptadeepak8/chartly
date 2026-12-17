@@ -12,6 +12,8 @@ import {
   RotateCcw,
   ChevronDown,
   Search,
+  Sun,
+  Moon,
 } from 'lucide-react';
 import { Asset, AssetCategory, TickerSnapshot } from '../types/trading';
 import { WindowState } from '../types/electron';
@@ -31,8 +33,8 @@ interface TopBarProps {
   tickers: Record<string, TickerSnapshot>;
   balance: number;
   balanceFlash: 'win' | 'loss' | null;
-  customPayoutPct: number | null;
   onQuickTopUp: () => void;
+  onToggleTheme: () => void;
   onOpenSettings: () => void;
   windowState: WindowState;
   isElectron: boolean;
@@ -50,8 +52,8 @@ export const TopBar: React.FC<TopBarProps> = React.memo(function TopBar({
   tickers,
   balance,
   balanceFlash,
-  customPayoutPct,
   onQuickTopUp,
+  onToggleTheme,
   onOpenSettings,
   windowState,
   isElectron,
@@ -86,7 +88,7 @@ export const TopBar: React.FC<TopBarProps> = React.memo(function TopBar({
     return matchCat && matchQuery;
   });
 
-  const getPayout = (asset: Asset) => customPayoutPct ?? asset.payoutPct;
+  const isDark = theme.isDark;
 
   return (
     <header
@@ -94,30 +96,29 @@ export const TopBar: React.FC<TopBarProps> = React.memo(function TopBar({
       style={{
         backgroundColor: theme.surface,
         borderColor: theme.border,
+        color: theme.textPrimary,
         WebkitAppRegion: 'drag',
       } as React.CSSProperties}
     >
-      {/* Left: Brand Emblem + Clean Asset Tabs */}
+      {/* Left: Brand + Clean Asset Tabs */}
       <div
         className="flex items-center gap-2 min-w-0 flex-1 h-full"
         style={{ WebkitAppRegion: 'no-drag' } as React.CSSProperties}
       >
-        {/* Minimal Brand Mark */}
-        <div className="flex items-center gap-2 pr-3 mr-0.5 border-r border-white/[0.07] shrink-0">
-          <div className="w-7 h-7 rounded-lg bg-gradient-to-br from-emerald-500/20 via-blue-500/15 to-transparent border border-white/10 flex items-center justify-center">
-            <svg width="16" height="16" viewBox="0 0 24 24" fill="none">
-              <path d="M7 4v3m0 10v3" stroke="#00D084" strokeWidth="2.2" strokeLinecap="round" />
-              <rect x="4.5" y="7" width="5" height="10" rx="1.2" fill="#00D084" />
-              <path d="M17 3v4m0 8v5" stroke="#3B82F6" strokeWidth="2.2" strokeLinecap="round" />
-              <rect x="14.5" y="7" width="5" height="8" rx="1.2" fill="#3B82F6" />
-            </svg>
-          </div>
-          <span className="hidden sm:inline text-[13px] font-bold tracking-tight text-white">
-            Chartly
-          </span>
+        <div
+          className="flex items-center gap-2 pr-3 mr-0.5 border-r shrink-0"
+          style={{ borderColor: theme.border }}
+        >
+          <svg width="16" height="16" viewBox="0 0 24 24" fill="none">
+            <path d="M7 4v3m0 10v3" stroke={theme.upColor} strokeWidth="2.2" strokeLinecap="round" />
+            <rect x="4.5" y="7" width="5" height="10" rx="1" fill={theme.upColor} />
+            <path d="M17 3v4m0 8v5" stroke={theme.accent} strokeWidth="2.2" strokeLinecap="round" />
+            <rect x="14.5" y="7" width="5" height="8" rx="1" fill={theme.accent} />
+          </svg>
+          <span className="hidden sm:inline text-[13px] font-bold tracking-tight">Chartly</span>
         </div>
 
-        {/* Sleek Horizontal Asset Tabs */}
+        {/* Asset Tabs */}
         <div className="flex items-center gap-1 overflow-x-auto no-scrollbar h-full py-1.5">
           {pinnedAssets.map((asset) => {
             const isActive = asset.id === activeAssetId;
@@ -130,45 +131,37 @@ export const TopBar: React.FC<TopBarProps> = React.memo(function TopBar({
               <div
                 key={asset.id}
                 onClick={() => onSelectAsset(asset.id)}
-                className={`group relative flex items-center gap-2 px-2.5 h-full rounded-lg transition-colors cursor-pointer shrink-0 ${
-                  isActive
-                    ? 'bg-white/[0.08] text-white'
-                    : 'text-slate-400 hover:bg-white/[0.04] hover:text-slate-200'
-                }`}
+                className="group relative flex items-center gap-2 px-2.5 h-full rounded-md cursor-pointer shrink-0"
+                style={{
+                  backgroundColor: isActive ? theme.surfaceSubtle : 'transparent',
+                  color: isActive ? theme.textPrimary : theme.textSecondary,
+                }}
               >
-                {/* Crisp Bottom Accent Indicator on Active Tab */}
                 {isActive && (
                   <span
-                    className="absolute bottom-0 left-2.5 right-2.5 h-[2px] rounded-full"
+                    className="absolute bottom-0 left-2 right-2 h-[2px]"
                     style={{ backgroundColor: theme.accent }}
                   />
                 )}
 
                 <span
-                  className="w-2 h-2 rounded-full shrink-0"
+                  className="w-1.5 h-1.5 rounded-full shrink-0"
                   style={{ backgroundColor: asset.badgeColor }}
                 />
 
-                <div className="flex items-center gap-2">
-                  <div className="flex flex-col leading-none">
-                    <div className="flex items-center gap-1.5">
-                      <span className="text-[11.5px] font-bold tracking-tight">
-                        {asset.baseSymbol}
-                        <span className="text-slate-500 font-medium">/USDT</span>
-                      </span>
-                      <span className="text-[9.5px] font-mono font-bold text-emerald-400 bg-emerald-500/12 px-1 py-0.2 rounded">
-                        {getPayout(asset)}%
-                      </span>
-                    </div>
-                    <div className="flex items-center gap-1.5 text-[10px] font-mono tabular-nums mt-0.5">
-                      <span className={isActive ? 'text-slate-200' : 'text-slate-400'}>
-                        {formatPrice(price, asset.decimals)}
-                      </span>
-                      <span className={isPositive ? 'text-emerald-400' : 'text-rose-400'}>
-                        {isPositive ? '+' : ''}
-                        {chg.toFixed(2)}%
-                      </span>
-                    </div>
+                <div className="flex flex-col leading-none">
+                  <span className="text-[11.5px] font-semibold tracking-tight">
+                    {asset.baseSymbol}
+                    <span style={{ color: theme.textMuted }} className="font-normal">
+                      /USDT
+                    </span>
+                  </span>
+                  <div className="flex items-center gap-1.5 text-[10px] font-mono tabular-nums mt-0.5">
+                    <span>{formatPrice(price, asset.decimals)}</span>
+                    <span style={{ color: isPositive ? theme.upColor : theme.downColor }}>
+                      {isPositive ? '+' : ''}
+                      {chg.toFixed(2)}%
+                    </span>
                   </div>
                 </div>
 
@@ -178,8 +171,9 @@ export const TopBar: React.FC<TopBarProps> = React.memo(function TopBar({
                       e.stopPropagation();
                       onTogglePinAsset(asset.id);
                     }}
-                    title="Close tab"
-                    className="p-0.5 rounded opacity-0 group-hover:opacity-100 hover:bg-white/10 text-slate-400 hover:text-white transition-opacity cursor-pointer"
+                    title="Close"
+                    className="p-0.5 rounded opacity-0 group-hover:opacity-100 cursor-pointer"
+                    style={{ color: theme.textMuted }}
                   >
                     <X className="w-3 h-3" />
                   </button>
@@ -189,31 +183,42 @@ export const TopBar: React.FC<TopBarProps> = React.memo(function TopBar({
           })}
         </div>
 
-        {/* Add Market Dropdown */}
+        {/* Add Market */}
         <div className="relative shrink-0" ref={pickerRef}>
           <button
             onClick={() => setPickerOpen((v) => !v)}
-            title="All Live Crypto Markets"
-            className={`flex items-center gap-1 px-2 py-1.5 rounded-lg text-xs font-medium transition-colors cursor-pointer ${
-              pickerOpen
-                ? 'bg-blue-600/20 text-blue-300'
-                : 'text-slate-400 hover:text-white hover:bg-white/[0.06]'
-            }`}
+            title="Markets"
+            className="flex items-center gap-0.5 px-2 py-1.5 rounded-md text-xs cursor-pointer"
+            style={{
+              backgroundColor: pickerOpen ? theme.surfaceSubtle : 'transparent',
+              color: theme.textSecondary,
+            }}
           >
             <Plus className="w-3.5 h-3.5" />
             <ChevronDown className="w-3 h-3 opacity-70" />
           </button>
 
           {pickerOpen && (
-            <div className="absolute left-0 top-10 w-[340px] rounded-xl bg-[#0F141E] border border-white/10 shadow-2xl p-2.5 z-50">
-              <div className="flex items-center gap-2 px-2.5 py-1.5 rounded-lg bg-black/35 border border-white/[0.07] mb-2">
-                <Search className="w-3.5 h-3.5 text-slate-500" />
+            <div
+              className="absolute left-0 top-10 w-[320px] rounded-lg border shadow-xl p-2 z-50"
+              style={{
+                backgroundColor: theme.surface,
+                borderColor: theme.border,
+                color: theme.textPrimary,
+              }}
+            >
+              <div
+                className="flex items-center gap-2 px-2.5 py-1.5 rounded-md border mb-2"
+                style={{ backgroundColor: theme.surfaceSubtle, borderColor: theme.border }}
+              >
+                <Search className="w-3.5 h-3.5" style={{ color: theme.textMuted }} />
                 <input
                   type="text"
                   value={searchQuery}
                   onChange={(e) => setSearchQuery(e.target.value)}
-                  placeholder="Search live crypto pairs..."
-                  className="bg-transparent text-xs text-slate-100 placeholder-slate-500 outline-none w-full"
+                  placeholder="Search pairs..."
+                  className="bg-transparent text-xs outline-none w-full"
+                  style={{ color: theme.textPrimary }}
                   autoFocus
                 />
               </div>
@@ -223,11 +228,11 @@ export const TopBar: React.FC<TopBarProps> = React.memo(function TopBar({
                   <button
                     key={cat}
                     onClick={() => setCategoryFilter(cat)}
-                    className={`px-2 py-1 rounded-md text-[10px] font-semibold transition-colors cursor-pointer ${
-                      categoryFilter === cat
-                        ? 'bg-blue-600 text-white'
-                        : 'text-slate-400 hover:text-slate-200 hover:bg-white/[0.05]'
-                    }`}
+                    className="px-2 py-1 rounded text-[10px] font-medium cursor-pointer"
+                    style={{
+                      backgroundColor: categoryFilter === cat ? theme.accent : 'transparent',
+                      color: categoryFilter === cat ? '#FFFFFF' : theme.textSecondary,
+                    }}
                   >
                     {cat}
                   </button>
@@ -249,37 +254,34 @@ export const TopBar: React.FC<TopBarProps> = React.memo(function TopBar({
                         onSelectAsset(asset.id);
                         setPickerOpen(false);
                       }}
-                      className={`w-full flex items-center justify-between px-2.5 py-2 rounded-lg text-left transition-colors cursor-pointer ${
-                        asset.id === activeAssetId
-                          ? 'bg-blue-600/15 text-white'
-                          : 'hover:bg-white/[0.05] text-slate-300'
-                      }`}
+                      className="w-full flex items-center justify-between px-2.5 py-2 rounded-md text-left cursor-pointer"
+                      style={{
+                        backgroundColor:
+                          asset.id === activeAssetId ? theme.surfaceSubtle : 'transparent',
+                      }}
                     >
-                      <div className="flex items-center gap-2.5">
+                      <div className="flex items-center gap-2">
                         <span
-                          className="w-2.5 h-2.5 rounded-full"
+                          className="w-2 h-2 rounded-full"
                           style={{ backgroundColor: asset.badgeColor }}
                         />
                         <div>
-                          <div className="flex items-center gap-1.5">
-                            <span className="text-xs font-bold text-slate-100">{asset.symbol}</span>
-                            <span className="text-[9.5px] font-mono font-bold text-emerald-400">
-                              +{getPayout(asset)}%
-                            </span>
-                          </div>
-                          <div className="text-[10px] text-slate-500 font-mono">
-                            {asset.displayName} • 24h Vol {formatCompactVolume(vol)}
+                          <div className="text-xs font-semibold">{asset.symbol}</div>
+                          <div
+                            className="text-[10px] font-mono"
+                            style={{ color: theme.textMuted }}
+                          >
+                            {asset.displayName} · {formatCompactVolume(vol)}
                           </div>
                         </div>
                       </div>
                       <div className="text-right font-mono tabular-nums">
-                        <div className="text-xs font-semibold text-slate-100">
+                        <div className="text-xs font-semibold">
                           {formatPrice(price, asset.decimals)}
                         </div>
                         <div
-                          className={`text-[10px] font-semibold ${
-                            chg >= 0 ? 'text-emerald-400' : 'text-rose-400'
-                          }`}
+                          className="text-[10px] font-medium"
+                          style={{ color: chg >= 0 ? theme.upColor : theme.downColor }}
                         >
                           {chg >= 0 ? '+' : ''}
                           {chg.toFixed(2)}%
@@ -294,47 +296,64 @@ export const TopBar: React.FC<TopBarProps> = React.memo(function TopBar({
         </div>
       </div>
 
-      {/* Right: Sleek Balance Pill + Actions + Electron Window Chrome */}
+      {/* Right: Clean Balance + Theme Toggle + Controls */}
       <div
         className="flex items-center gap-1.5 shrink-0 ml-2"
         style={{ WebkitAppRegion: 'no-drag' } as React.CSSProperties}
       >
-        {/* Mock Balance Display */}
+        {/* Balance */}
         <div
-          className={`flex items-center gap-2.5 pl-3 pr-1.5 py-1 rounded-lg border transition-colors ${
-            balanceFlash === 'win'
-              ? 'bg-emerald-500/18 border-emerald-400/60'
-              : balanceFlash === 'loss'
-              ? 'bg-rose-500/15 border-rose-500/50'
-              : 'bg-white/[0.04] border-white/[0.08]'
-          }`}
+          className="flex items-center gap-2 pl-2.5 pr-1.5 py-1 rounded-md border"
+          style={{
+            backgroundColor:
+              balanceFlash === 'win'
+                ? isDark
+                  ? 'rgba(14, 203, 129, 0.14)'
+                  : 'rgba(5, 150, 105, 0.1)'
+                : balanceFlash === 'loss'
+                ? isDark
+                  ? 'rgba(246, 70, 93, 0.14)'
+                  : 'rgba(225, 29, 72, 0.1)'
+                : theme.surfaceSubtle,
+            borderColor:
+              balanceFlash === 'win'
+                ? theme.upColor
+                : balanceFlash === 'loss'
+                ? theme.downColor
+                : theme.border,
+          }}
         >
-          <div className="flex items-baseline gap-2">
-            <span className="text-[9.5px] font-mono font-bold uppercase tracking-wider px-1.5 py-0.5 rounded bg-blue-500/15 text-blue-300">
-              DEMO
-            </span>
-            <span className="text-[13.5px] font-bold font-mono tabular-nums text-white">
-              {formatCurrency(balance)}
-            </span>
-          </div>
+          <span className="text-[13px] font-bold font-mono tabular-nums">
+            {formatCurrency(balance)}
+          </span>
           <button
             onClick={onQuickTopUp}
-            title="Reset balance to starting amount"
-            className="p-1 rounded-md text-emerald-400 hover:bg-emerald-500/15 transition-colors cursor-pointer"
+            title="Reset balance"
+            className="p-1 rounded cursor-pointer"
+            style={{ color: theme.textSecondary }}
           >
             <RotateCcw className="w-3.5 h-3.5" />
           </button>
         </div>
 
+        {/* Light / Dark Toggle */}
+        <button
+          onClick={onToggleTheme}
+          title={isDark ? 'Switch to Light theme' : 'Switch to Dark theme'}
+          className="p-1.5 rounded-md cursor-pointer"
+          style={{ color: theme.textSecondary }}
+        >
+          {isDark ? <Sun className="w-4 h-4" /> : <Moon className="w-4 h-4" />}
+        </button>
+
         {/* Fullscreen */}
         <button
           onClick={onToggleFullScreen}
-          title={windowState.isFullScreen ? 'Exit Full-Screen (F11)' : 'Full-Screen (F11)'}
-          className={`p-1.5 rounded-lg transition-colors cursor-pointer ${
-            windowState.isFullScreen
-              ? 'bg-blue-600/20 text-blue-300'
-              : 'text-slate-400 hover:text-white hover:bg-white/[0.06]'
-          }`}
+          title="Full-Screen (F11)"
+          className="p-1.5 rounded-md cursor-pointer"
+          style={{
+            color: windowState.isFullScreen ? theme.accent : theme.textSecondary,
+          }}
         >
           {windowState.isFullScreen ? (
             <Minimize2 className="w-4 h-4" />
@@ -343,45 +362,47 @@ export const TopBar: React.FC<TopBarProps> = React.memo(function TopBar({
           )}
         </button>
 
-        {/* Electron Kiosk Toggle */}
+        {/* Kiosk (Electron) */}
         {isElectron && (
           <button
             onClick={onToggleKiosk}
-            title="Borderless Kiosk Mode (Ctrl+Shift+K)"
-            className={`hidden md:flex items-center gap-1.5 px-2 py-1.5 rounded-lg text-[11px] font-semibold transition-colors cursor-pointer ${
-              windowState.isKiosk
-                ? 'bg-amber-500/20 text-amber-300'
-                : 'text-slate-400 hover:text-white hover:bg-white/[0.06]'
-            }`}
+            title="Kiosk Mode (Ctrl+Shift+K)"
+            className="hidden md:flex items-center p-1.5 rounded-md cursor-pointer"
+            style={{
+              color: windowState.isKiosk ? '#D97706' : theme.textSecondary,
+            }}
           >
-            <Monitor className="w-3.5 h-3.5" />
-            <span>{windowState.isKiosk ? 'Kiosk On' : 'Kiosk'}</span>
+            <Monitor className="w-4 h-4" />
           </button>
         )}
 
         {/* Settings */}
         <button
           onClick={onOpenSettings}
-          title="Session Settings (,)"
-          className="p-1.5 rounded-lg text-slate-400 hover:text-white hover:bg-white/[0.06] transition-colors cursor-pointer"
+          title="Settings (,)"
+          className="p-1.5 rounded-md cursor-pointer"
+          style={{ color: theme.textSecondary }}
         >
           <Settings className="w-4 h-4" />
         </button>
 
-        {/* Electron Native Frameless Controls */}
+        {/* Electron Window Controls */}
         {isElectron && !windowState.isKiosk && (
-          <div className="flex items-center gap-0.5 pl-1.5 ml-1 border-l border-white/[0.08]">
+          <div
+            className="flex items-center gap-0.5 pl-1.5 ml-1 border-l"
+            style={{ borderColor: theme.border }}
+          >
             <button
               onClick={() => window.electronAPI?.minimize()}
-              title="Minimize"
-              className="p-1.5 rounded-md text-slate-400 hover:text-white hover:bg-white/[0.08] transition-colors cursor-pointer"
+              className="p-1.5 rounded cursor-pointer"
+              style={{ color: theme.textSecondary }}
             >
               <Minus className="w-3.5 h-3.5" />
             </button>
             <button
               onClick={() => window.electronAPI?.toggleMaximize()}
-              title={windowState.isMaximized ? 'Restore' : 'Maximize'}
-              className="p-1.5 rounded-md text-slate-400 hover:text-white hover:bg-white/[0.08] transition-colors cursor-pointer"
+              className="p-1.5 rounded cursor-pointer"
+              style={{ color: theme.textSecondary }}
             >
               {windowState.isMaximized ? (
                 <Copy className="w-3 h-3" />
@@ -391,8 +412,8 @@ export const TopBar: React.FC<TopBarProps> = React.memo(function TopBar({
             </button>
             <button
               onClick={() => window.electronAPI?.close()}
-              title="Close"
-              className="p-1.5 rounded-md text-slate-400 hover:text-white hover:bg-rose-600 transition-colors cursor-pointer"
+              className="p-1.5 rounded hover:bg-rose-600 hover:text-white cursor-pointer"
+              style={{ color: theme.textSecondary }}
             >
               <X className="w-3.5 h-3.5" />
             </button>

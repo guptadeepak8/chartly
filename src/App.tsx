@@ -12,7 +12,7 @@ import {
   TradeOutcome,
 } from './types/trading';
 import { WindowState } from './types/electron';
-import { ASSETS, DEFAULT_SETTINGS, THEME_PRESETS } from './data/assets';
+import { ASSETS, DEFAULT_SETTINGS, resolveTheme } from './data/assets';
 import { CryptoMultiTickerStream, LiveCryptoMarketFeed } from './services/marketFeed';
 import { BitcoinBlockchainStream } from './services/blockchainFeed';
 import { soundEngine } from './services/sound';
@@ -111,7 +111,7 @@ export default function App() {
     [activeAssetId]
   );
   const activePayoutPct = settings.customPayoutPct ?? activeAsset.payoutPct;
-  const theme = THEME_PRESETS[settings.theme];
+  const theme = resolveTheme(settings.theme);
 
   // Local Persistence
   useEffect(() => {
@@ -481,6 +481,13 @@ export default function App() {
     setBalance(settingsRef.current.startingBalance);
   }, []);
 
+  const handleToggleTheme = useCallback(() => {
+    setSettings((prev) => ({
+      ...prev,
+      theme: prev.theme === 'light' ? 'dark' : 'light',
+    }));
+  }, []);
+
   const handleOpenSettings = useCallback(() => setSettingsOpen(true), []);
   const handleToggleSidebar = useCallback(() => setSidebarOpen((v) => !v), []);
   const handleToggleSound = useCallback(
@@ -496,8 +503,8 @@ export default function App() {
 
   return (
     <div
-      className="h-screen w-screen flex flex-col overflow-hidden text-slate-100"
-      style={{ backgroundColor: theme.appBg }}
+      className="h-screen w-screen flex flex-col overflow-hidden"
+      style={{ backgroundColor: theme.appBg, color: theme.textPrimary }}
     >
       <TopBar
         assets={ASSETS}
@@ -508,8 +515,8 @@ export default function App() {
         tickers={tickers}
         balance={balance}
         balanceFlash={balanceFlash}
-        customPayoutPct={settings.customPayoutPct}
         onQuickTopUp={handleQuickTopUp}
+        onToggleTheme={handleToggleTheme}
         onOpenSettings={handleOpenSettings}
         windowState={windowState}
         isElectron={isElectron}
@@ -582,6 +589,7 @@ export default function App() {
         isElectron={isElectron}
         onToggleFullScreen={handleToggleFullScreen}
         onToggleKiosk={handleToggleKiosk}
+        theme={theme}
       />
     </div>
   );

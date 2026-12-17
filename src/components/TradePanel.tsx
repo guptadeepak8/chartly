@@ -1,12 +1,5 @@
 import React, { useState } from 'react';
-import {
-  ArrowUpRight,
-  ArrowDownRight,
-  Minus,
-  Plus,
-  Zap,
-  ShieldCheck,
-} from 'lucide-react';
+import { ArrowUp, ArrowDown, Minus, Plus } from 'lucide-react';
 import { Asset, BlockchainSnapshot, TickerSnapshot, TradeDirection } from '../types/trading';
 import {
   AMOUNT_PRESETS,
@@ -29,7 +22,7 @@ interface TradePanelProps {
   payoutPct: number;
   activeTradesCount: number;
   totalExposure: number;
-  buyOrderFlowPct: number; // 100% real live exchange taker buy ratio
+  buyOrderFlowPct: number;
   showSentimentBar: boolean;
   showBlockchainBar: boolean;
   blockchain: BlockchainSnapshot;
@@ -65,13 +58,13 @@ export const TradePanel: React.FC<TradePanelProps> = React.memo(function TradePa
 
   const triggerTrade = (direction: TradeDirection) => {
     if (currentPrice <= 0) {
-      setErrorFlash('Waiting for live exchange price…');
-      window.setTimeout(() => setErrorFlash(null), 1800);
+      setErrorFlash('Waiting for price');
+      window.setTimeout(() => setErrorFlash(null), 1600);
       return;
     }
     if (!canAfford) {
-      setErrorFlash(amount <= 0 ? 'Enter a valid stake' : 'Insufficient mock balance');
-      window.setTimeout(() => setErrorFlash(null), 1800);
+      setErrorFlash(amount <= 0 ? 'Enter amount' : 'Insufficient balance');
+      window.setTimeout(() => setErrorFlash(null), 1600);
       return;
     }
     onPlaceTrade(direction);
@@ -87,81 +80,81 @@ export const TradePanel: React.FC<TradePanelProps> = React.memo(function TradePa
 
   return (
     <aside
-      className="w-[268px] shrink-0 h-full border-l flex flex-col justify-between px-3.5 py-3 overflow-y-auto"
+      className="w-[264px] shrink-0 h-full border-l flex flex-col justify-between px-3.5 py-3 overflow-y-auto"
       style={{
         backgroundColor: theme.surface,
         borderColor: theme.border,
+        color: theme.textPrimary,
       }}
     >
       <div className="space-y-4">
-        {/* Clean Live Market Price & 24h Stats */}
-        <div className="pb-3 border-b border-white/[0.06]">
+        {/* Market Price & 24h Range */}
+        <div className="pb-3 border-b" style={{ borderColor: theme.border }}>
           <div className="flex items-center justify-between mb-1">
-            <div className="flex items-center gap-1.5">
-              <span
-                className="w-2 h-2 rounded-full"
-                style={{ backgroundColor: asset.badgeColor }}
-              />
-              <span className="text-xs font-bold text-slate-200">{asset.symbol}</span>
-            </div>
+            <span className="text-xs font-semibold">{asset.symbol}</span>
             <span
-              className={`text-[10.5px] font-mono font-semibold ${
-                change24h >= 0 ? 'text-emerald-400' : 'text-rose-400'
-              }`}
+              className="text-[11px] font-mono font-semibold"
+              style={{ color: change24h >= 0 ? theme.upColor : theme.downColor }}
             >
               {change24h >= 0 ? '+' : ''}
-              {change24h.toFixed(2)}% (24h)
+              {change24h.toFixed(2)}%
             </span>
           </div>
 
-          <div className="text-[22px] font-bold font-mono tabular-nums text-white tracking-tight leading-tight">
+          <div className="text-[22px] font-bold font-mono tabular-nums tracking-tight leading-tight">
             {formatPrice(currentPrice, asset.decimals)}
           </div>
 
           <div className="grid grid-cols-3 gap-1.5 mt-2.5 text-[10px] font-mono tabular-nums">
-            <div className="px-2 py-1 rounded bg-white/[0.03]">
-              <div className="text-slate-500 text-[9px]">24H HIGH</div>
-              <div className="text-slate-300 font-medium">
+            <div className="px-2 py-1 rounded" style={{ backgroundColor: theme.surfaceSubtle }}>
+              <div style={{ color: theme.textMuted }} className="text-[9px]">
+                HIGH
+              </div>
+              <div className="font-medium">
                 {formatPrice(ticker?.high24h ?? 0, asset.decimals)}
               </div>
             </div>
-            <div className="px-2 py-1 rounded bg-white/[0.03]">
-              <div className="text-slate-500 text-[9px]">24H LOW</div>
-              <div className="text-slate-300 font-medium">
+            <div className="px-2 py-1 rounded" style={{ backgroundColor: theme.surfaceSubtle }}>
+              <div style={{ color: theme.textMuted }} className="text-[9px]">
+                LOW
+              </div>
+              <div className="font-medium">
                 {formatPrice(ticker?.low24h ?? 0, asset.decimals)}
               </div>
             </div>
-            <div className="px-2 py-1 rounded bg-white/[0.03]">
-              <div className="text-slate-500 text-[9px]">24H VOL</div>
-              <div className="text-slate-300 font-medium">
-                {formatCompactVolume(ticker?.volume24h ?? 0)}
+            <div className="px-2 py-1 rounded" style={{ backgroundColor: theme.surfaceSubtle }}>
+              <div style={{ color: theme.textMuted }} className="text-[9px]">
+                VOL
               </div>
+              <div className="font-medium">{formatCompactVolume(ticker?.volume24h ?? 0)}</div>
             </div>
           </div>
         </div>
 
-        {/* Expiration Timer Selector */}
+        {/* Timer */}
         <div className="space-y-1.5">
-          <div className="flex items-center justify-between">
-            <span className="text-[10.5px] font-semibold uppercase tracking-wider text-slate-400">
-              Time
-            </span>
-            <span className="text-[10px] font-mono text-slate-500">Fixed Expiry</span>
+          <div className="text-[11px] font-medium" style={{ color: theme.textSecondary }}>
+            Timer
           </div>
 
-          <div className="flex items-center rounded-lg bg-white/[0.04] border border-white/[0.07] p-0.5">
+          <div
+            className="flex items-center rounded-md border p-0.5"
+            style={{ backgroundColor: theme.surfaceSubtle, borderColor: theme.border }}
+          >
             <button
               onClick={() => adjustDuration(durationSec <= 30 ? -5 : -15)}
-              className="p-2 rounded-md text-slate-400 hover:text-white hover:bg-white/[0.06] transition-colors cursor-pointer"
+              className="p-2 rounded cursor-pointer"
+              style={{ color: theme.textSecondary }}
             >
               <Minus className="w-3.5 h-3.5" />
             </button>
-            <div className="flex-1 text-center font-mono text-[15px] font-bold tabular-nums text-white">
+            <div className="flex-1 text-center font-mono text-[15px] font-bold tabular-nums">
               {formatDuration(durationSec)}
             </div>
             <button
               onClick={() => adjustDuration(durationSec < 30 ? 5 : 15)}
-              className="p-2 rounded-md text-slate-400 hover:text-white hover:bg-white/[0.06] transition-colors cursor-pointer"
+              className="p-2 rounded cursor-pointer"
+              style={{ color: theme.textSecondary }}
             >
               <Plus className="w-3.5 h-3.5" />
             </button>
@@ -170,57 +163,64 @@ export const TradePanel: React.FC<TradePanelProps> = React.memo(function TradePa
           <div className="grid grid-cols-6 gap-1">
             {DURATION_PRESETS.map((sec) => {
               const active = durationSec === sec;
-              const label = sec < 60 ? `${sec}s` : `${sec / 60}m`;
               return (
                 <button
                   key={sec}
                   onClick={() => onDurationChange(sec)}
-                  className={`py-1 rounded-md text-[10px] font-mono font-semibold transition-colors cursor-pointer ${
-                    active
-                      ? 'bg-blue-600 text-white'
-                      : 'bg-white/[0.03] text-slate-400 hover:text-slate-200 hover:bg-white/[0.07]'
-                  }`}
+                  className="py-1 rounded text-[10px] font-mono font-semibold cursor-pointer"
+                  style={{
+                    backgroundColor: active ? theme.accent : theme.surfaceSubtle,
+                    color: active ? '#FFFFFF' : theme.textSecondary,
+                  }}
                 >
-                  {label}
+                  {sec < 60 ? `${sec}s` : `${sec / 60}m`}
                 </button>
               );
             })}
           </div>
         </div>
 
-        {/* Investment Amount Selector */}
+        {/* Amount */}
         <div className="space-y-1.5">
           <div className="flex items-center justify-between">
-            <span className="text-[10.5px] font-semibold uppercase tracking-wider text-slate-400">
+            <span className="text-[11px] font-medium" style={{ color: theme.textSecondary }}>
               Amount
             </span>
             <div className="flex items-center gap-1">
               <button
                 onClick={() => onAmountChange(Math.max(1, Math.floor(amount / 2)))}
-                className="px-1.5 py-0.5 rounded bg-white/[0.05] hover:bg-white/[0.1] text-[10px] font-mono font-semibold text-slate-300 cursor-pointer"
+                className="px-1.5 py-0.5 rounded text-[10px] font-mono font-semibold cursor-pointer"
+                style={{ backgroundColor: theme.surfaceSubtle, color: theme.textSecondary }}
               >
-                ½
+                1/2
               </button>
               <button
                 onClick={() =>
                   onAmountChange(Math.max(1, Math.min(Math.floor(balance), amount * 2)))
                 }
-                className="px-1.5 py-0.5 rounded bg-white/[0.05] hover:bg-white/[0.1] text-[10px] font-mono font-semibold text-slate-300 cursor-pointer"
+                className="px-1.5 py-0.5 rounded text-[10px] font-mono font-semibold cursor-pointer"
+                style={{ backgroundColor: theme.surfaceSubtle, color: theme.textSecondary }}
               >
-                2×
+                2x
               </button>
             </div>
           </div>
 
-          <div className="flex items-center rounded-lg bg-white/[0.04] border border-white/[0.07] p-0.5 focus-within:border-blue-500/60 transition-colors">
+          <div
+            className="flex items-center rounded-md border p-0.5"
+            style={{ backgroundColor: theme.surfaceSubtle, borderColor: theme.border }}
+          >
             <button
               onClick={() => adjustAmount(amount <= 50 ? -5 : -25)}
-              className="p-2 rounded-md text-slate-400 hover:text-white hover:bg-white/[0.06] transition-colors cursor-pointer"
+              className="p-2 rounded cursor-pointer"
+              style={{ color: theme.textSecondary }}
             >
               <Minus className="w-3.5 h-3.5" />
             </button>
             <div className="flex-1 flex items-center justify-center">
-              <span className="text-slate-500 font-mono text-sm mr-0.5">$</span>
+              <span className="font-mono text-sm mr-0.5" style={{ color: theme.textMuted }}>
+                $
+              </span>
               <input
                 type="number"
                 min={1}
@@ -230,12 +230,14 @@ export const TradePanel: React.FC<TradePanelProps> = React.memo(function TradePa
                   const val = Math.max(0, Number(e.target.value));
                   onAmountChange(Number.isFinite(val) ? val : 0);
                 }}
-                className="w-20 bg-transparent text-center font-mono text-[15px] font-bold tabular-nums text-white outline-none [appearance:textfield] [&::-webkit-outer-spin-button]:appearance-none [&::-webkit-inner-spin-button]:appearance-none"
+                className="w-20 bg-transparent text-center font-mono text-[15px] font-bold tabular-nums outline-none [appearance:textfield] [&::-webkit-outer-spin-button]:appearance-none [&::-webkit-inner-spin-button]:appearance-none"
+                style={{ color: theme.textPrimary }}
               />
             </div>
             <button
               onClick={() => adjustAmount(amount < 50 ? 5 : 25)}
-              className="p-2 rounded-md text-slate-400 hover:text-white hover:bg-white/[0.06] transition-colors cursor-pointer"
+              className="p-2 rounded cursor-pointer"
+              style={{ color: theme.textSecondary }}
             >
               <Plus className="w-3.5 h-3.5" />
             </button>
@@ -248,11 +250,11 @@ export const TradePanel: React.FC<TradePanelProps> = React.memo(function TradePa
                 <button
                   key={preset}
                   onClick={() => onAmountChange(preset)}
-                  className={`py-1 rounded-md text-[10px] font-mono font-semibold transition-colors cursor-pointer ${
-                    active
-                      ? 'bg-emerald-500/20 text-emerald-300 ring-1 ring-emerald-500/40'
-                      : 'bg-white/[0.03] text-slate-400 hover:text-slate-200 hover:bg-white/[0.07]'
-                  }`}
+                  className="py-1 rounded text-[10px] font-mono font-semibold cursor-pointer"
+                  style={{
+                    backgroundColor: active ? theme.accent : theme.surfaceSubtle,
+                    color: active ? '#FFFFFF' : theme.textSecondary,
+                  }}
                 >
                   {preset}
                 </button>
@@ -261,63 +263,69 @@ export const TradePanel: React.FC<TradePanelProps> = React.memo(function TradePa
           </div>
         </div>
 
-        {/* Clean Payout Summary Row */}
-        <div className="flex items-center justify-between px-3 py-2 rounded-lg bg-white/[0.03] border border-white/[0.05]">
+        {/* Simple Payout Line */}
+        <div
+          className="flex items-center justify-between px-3 py-2 rounded-md border text-xs font-mono tabular-nums"
+          style={{ backgroundColor: theme.surfaceSubtle, borderColor: theme.border }}
+        >
           <div>
-            <div className="text-[10px] text-slate-400 uppercase tracking-wider font-semibold">
-              Payout +{payoutPct}%
+            <div className="text-[10px] font-sans" style={{ color: theme.textMuted }}>
+              Profit ({payoutPct}%)
             </div>
-            <div className="text-xs font-mono font-bold text-emerald-400 tabular-nums mt-0.5">
+            <div className="font-bold mt-0.5" style={{ color: theme.upColor }}>
               +{formatCurrency(profitAmount)}
             </div>
           </div>
           <div className="text-right">
-            <div className="text-[10px] text-slate-400 uppercase tracking-wider font-semibold">
+            <div className="text-[10px] font-sans" style={{ color: theme.textMuted }}>
               Return
             </div>
-            <div className="text-xs font-mono font-bold text-white tabular-nums mt-0.5">
-              {formatCurrency(totalReturn)}
-            </div>
+            <div className="font-bold mt-0.5">{formatCurrency(totalReturn)}</div>
           </div>
         </div>
 
         {errorFlash && (
-          <div className="px-2.5 py-1.5 rounded-lg bg-rose-500/15 border border-rose-500/35 text-rose-300 text-[11px] font-medium text-center">
+          <div
+            className="px-2.5 py-1.5 rounded-md border text-[11px] font-medium text-center"
+            style={{
+              borderColor: theme.downColor,
+              color: theme.downColor,
+            }}
+          >
             {errorFlash}
           </div>
         )}
 
-        {/* Primary Execution Actions */}
-        <div className="space-y-2.5 pt-0.5">
+        {/* Clear BUY / SELL Buttons */}
+        <div className="space-y-2 pt-0.5">
           <button
             onClick={() => triggerTrade('BUY')}
-            className="w-full py-3.5 px-4 rounded-xl bg-[#00D084] hover:bg-[#10E396] active:scale-[0.98] text-[#051811] font-extrabold shadow-lg shadow-emerald-500/20 transition-all flex items-center justify-between cursor-pointer"
+            className="w-full py-3 px-4 rounded-lg font-bold text-sm flex items-center justify-between cursor-pointer active:opacity-90"
+            style={{
+              backgroundColor: theme.upColor,
+              color: theme.isDark ? '#04140D' : '#FFFFFF',
+            }}
           >
-            <div className="flex items-center gap-2.5">
-              <ArrowUpRight className="w-5 h-5 stroke-[2.75]" />
-              <div className="text-left leading-tight">
-                <div className="text-[13.5px] tracking-tight">HIGHER</div>
-                <div className="text-[10px] font-mono font-bold opacity-75">
-                  Buy • +{formatCurrency(profitAmount)}
-                </div>
-              </div>
-            </div>
-            <span className="text-[10px] font-mono font-bold px-1.5 py-0.5 rounded bg-black/15">
-              B
+            <span className="flex items-center gap-2">
+              <ArrowUp className="w-4 h-4 stroke-[2.75]" />
+              <span>BUY</span>
             </span>
+            <span className="text-[11px] font-mono opacity-80">B</span>
           </button>
 
-          {/* Real Live Exchange Taker Order Flow Bar */}
           {showSentimentBar && (
             <div className="py-0.5">
-              <div className="flex items-center justify-between text-[9.5px] font-mono font-semibold mb-1">
-                <span className="text-emerald-400">{buyOrderFlowPct}% BUY FLOW</span>
-                <span className="text-rose-400">{100 - buyOrderFlowPct}% SELL</span>
+              <div className="flex items-center justify-between text-[10px] font-mono mb-1">
+                <span style={{ color: theme.upColor }}>{buyOrderFlowPct}%</span>
+                <span style={{ color: theme.downColor }}>{100 - buyOrderFlowPct}%</span>
               </div>
-              <div className="h-1 w-full rounded-full bg-rose-500/80 overflow-hidden flex">
+              <div
+                className="h-1 w-full rounded-full overflow-hidden flex"
+                style={{ backgroundColor: theme.downColor }}
+              >
                 <div
-                  className="h-full bg-emerald-400 transition-all duration-300"
-                  style={{ width: `${buyOrderFlowPct}%` }}
+                  className="h-full"
+                  style={{ width: `${buyOrderFlowPct}%`, backgroundColor: theme.upColor }}
                 />
               </div>
             </div>
@@ -325,57 +333,35 @@ export const TradePanel: React.FC<TradePanelProps> = React.memo(function TradePa
 
           <button
             onClick={() => triggerTrade('SELL')}
-            className="w-full py-3.5 px-4 rounded-xl bg-[#FF3B5C] hover:bg-[#FF526F] active:scale-[0.98] text-white font-extrabold shadow-lg shadow-rose-500/20 transition-all flex items-center justify-between cursor-pointer"
+            className="w-full py-3 px-4 rounded-lg font-bold text-sm text-white flex items-center justify-between cursor-pointer active:opacity-90"
+            style={{ backgroundColor: theme.downColor }}
           >
-            <div className="flex items-center gap-2.5">
-              <ArrowDownRight className="w-5 h-5 stroke-[2.75]" />
-              <div className="text-left leading-tight">
-                <div className="text-[13.5px] tracking-tight">LOWER</div>
-                <div className="text-[10px] font-mono font-bold opacity-85">
-                  Sell • +{formatCurrency(profitAmount)}
-                </div>
-              </div>
-            </div>
-            <span className="text-[10px] font-mono font-bold px-1.5 py-0.5 rounded bg-black/20">
-              S
+            <span className="flex items-center gap-2">
+              <ArrowDown className="w-4 h-4 stroke-[2.75]" />
+              <span>SELL</span>
             </span>
+            <span className="text-[11px] font-mono opacity-80">S</span>
           </button>
         </div>
       </div>
 
-      {/* Minimal Bottom Footer */}
-      <div className="pt-3 mt-3 border-t border-white/[0.06] space-y-1.5">
-        <div className="flex items-center justify-between text-[11px]">
-          <span className="flex items-center gap-1.5 text-slate-500">
-            <Zap className="w-3 h-3 text-amber-400" />
-            Exposure
-          </span>
-          <span className="font-mono font-semibold text-slate-300 tabular-nums">
-            {activeTradesCount} open • {formatCurrency(totalExposure)}
+      {/* Minimal Bottom Summary */}
+      <div
+        className="pt-3 mt-3 border-t space-y-1.5 text-[11px] font-mono tabular-nums"
+        style={{ borderColor: theme.border, color: theme.textSecondary }}
+      >
+        <div className="flex items-center justify-between">
+          <span className="font-sans">Open</span>
+          <span style={{ color: theme.textPrimary }} className="font-semibold">
+            {activeTradesCount} · {formatCurrency(totalExposure)}
           </span>
         </div>
         {showBlockchainBar && blockchain.blockHeight > 0 && (
-          <div className="flex items-center justify-between text-[10px] font-mono tabular-nums text-slate-400 pt-1 border-t border-white/[0.04]">
-            <span className="flex items-center gap-1.5">
-              <span
-                className={`w-1.5 h-1.5 rounded-full ${
-                  blockchain.connected ? 'bg-amber-400' : 'bg-slate-600'
-                }`}
-              />
-              <span>BTC #{blockchain.blockHeight.toLocaleString()}</span>
-            </span>
-            <span>
-              {blockchain.fastestFee} sat/vB
-              {blockchain.mempoolTxCount > 0
-                ? ` • ${(blockchain.mempoolTxCount / 1000).toFixed(1)}k tx`
-                : ''}
-            </span>
+          <div className="flex items-center justify-between text-[10px]">
+            <span>BTC #{blockchain.blockHeight.toLocaleString()}</span>
+            <span>{blockchain.fastestFee} sat/vB</span>
           </div>
         )}
-        <div className="flex items-center gap-1.5 text-[10px] text-slate-500">
-          <ShieldCheck className="w-3 h-3 shrink-0" />
-          <span>Live exchange + on-chain feeds</span>
-        </div>
       </div>
     </aside>
   );

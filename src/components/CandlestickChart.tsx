@@ -38,7 +38,7 @@ import {
   Timeframe,
   TIMEFRAME_SECONDS,
 } from '../types/trading';
-import { formatCurrency, formatDuration, formatPrice, THEME_PRESETS } from '../data/assets';
+import { formatCurrency, formatDuration, formatPrice, resolveTheme } from '../data/assets';
 
 export interface CandlestickChartHandle {
   setHistory: (candles: Candle[]) => void;
@@ -132,7 +132,7 @@ export const CandlestickChart = React.memo(
       latestCandle: null as Candle | null,
       activeTrades,
       selectedDurationSec,
-      theme: THEME_PRESETS[settings.theme],
+      theme: resolveTheme(settings.theme),
       chartStyle: settings.chartStyle,
     });
 
@@ -140,11 +140,11 @@ export const CandlestickChart = React.memo(
     liveDataRef.current.timeframe = timeframe;
     liveDataRef.current.activeTrades = activeTrades;
     liveDataRef.current.selectedDurationSec = selectedDurationSec;
-    liveDataRef.current.theme = THEME_PRESETS[settings.theme];
+    liveDataRef.current.theme = resolveTheme(settings.theme);
     liveDataRef.current.chartStyle = settings.chartStyle;
     assetTradesRef.current = activeTrades.filter((t) => t.assetId === asset.id);
 
-    const theme = THEME_PRESETS[settings.theme];
+    const theme = resolveTheme(settings.theme);
 
     const writeOhlcDom = (candle: Candle | null, decimals: number) => {
       if (!candle) return;
@@ -420,6 +420,10 @@ export const CandlestickChart = React.memo(
         grid: {
           vertLines: { color: settings.showGrid ? theme.chartGrid : 'transparent' },
           horzLines: { color: settings.showGrid ? theme.chartGrid : 'transparent' },
+        },
+        crosshair: {
+          vertLine: { labelBackgroundColor: theme.crosshairLabelBg },
+          horzLine: { labelBackgroundColor: theme.crosshairLabelBg },
         },
         rightPriceScale: {
           borderColor: theme.border,
@@ -707,17 +711,17 @@ export const CandlestickChart = React.memo(
             ctx.lineTo(previewExpX, plotH);
             ctx.stroke();
 
-            const label = `EXP +${formatDuration(selDur)}`;
+            const label = `+${formatDuration(selDur)}`;
             ctx.font = "600 9.5px 'JetBrains Mono', monospace";
             const bw = ctx.measureText(label).width + 14;
             const bx = Math.min(plotW - bw - 8, Math.max(8, previewExpX - bw / 2));
-            drawRoundedRect(ctx, bx, 44, bw, 19, 5);
-            ctx.fillStyle = 'rgba(12, 16, 24, 0.88)';
+            drawRoundedRect(ctx, bx, 44, bw, 19, 4);
+            ctx.fillStyle = curTheme.overlayPillBg;
             ctx.fill();
-            ctx.strokeStyle = 'rgba(148, 163, 184, 0.22)';
+            ctx.strokeStyle = curTheme.border;
             ctx.setLineDash([]);
             ctx.stroke();
-            ctx.fillStyle = '#94A3B8';
+            ctx.fillStyle = curTheme.textSecondary;
             ctx.textBaseline = 'middle';
             ctx.fillText(label, bx + 7, 54);
             ctx.restore();
@@ -728,7 +732,9 @@ export const CandlestickChart = React.memo(
         if (livePriceY !== null && livePriceY >= 0 && livePriceY <= plotH) {
           ctx.save();
           ctx.setLineDash([2, 4]);
-          ctx.strokeStyle = 'rgba(226, 232, 240, 0.2)';
+          ctx.strokeStyle = curTheme.isDark
+            ? 'rgba(226, 232, 240, 0.2)'
+            : 'rgba(15, 23, 42, 0.22)';
           ctx.lineWidth = 1;
           ctx.beginPath();
           ctx.moveTo(0, livePriceY);
@@ -816,20 +822,20 @@ export const CandlestickChart = React.memo(
             ctx.lineTo(rawExpiryX, plotH);
             ctx.stroke();
 
-            const flagText = `EXP ${formatDuration(Math.ceil(remainingSec))}`;
+            const flagText = formatDuration(Math.ceil(remainingSec));
             ctx.setLineDash([]);
             ctx.globalAlpha = 1;
             ctx.font = "700 10px 'JetBrains Mono', monospace";
             const fw = ctx.measureText(flagText).width + 14;
             const fx = Math.min(plotW - fw - 8, Math.max(8, rawExpiryX - fw / 2));
-            drawRoundedRect(ctx, fx, 44, fw, 21, 5);
-            ctx.fillStyle = '#0C1018';
+            drawRoundedRect(ctx, fx, 44, fw, 21, 4);
+            ctx.fillStyle = curTheme.overlayPillBg;
             ctx.fill();
             ctx.strokeStyle = statusColor;
             ctx.lineWidth = 1.2;
             ctx.stroke();
 
-            ctx.fillStyle = '#F8FAFC';
+            ctx.fillStyle = curTheme.overlayText;
             ctx.textBaseline = 'middle';
             ctx.fillText(flagText, fx + 7, 55);
             ctx.restore();
@@ -851,7 +857,7 @@ export const CandlestickChart = React.memo(
             ctx.save();
             ctx.beginPath();
             ctx.arc(rawEntryX, entryY, 5, 0, Math.PI * 2);
-            ctx.fillStyle = '#080C12';
+            ctx.fillStyle = curTheme.chartBg;
             ctx.fill();
             ctx.lineWidth = 2.25;
             ctx.strokeStyle = dirColor;
@@ -874,8 +880,7 @@ export const CandlestickChart = React.memo(
             ? 0
             : -trade.amount;
 
-          const arrow = isBuy ? '▲' : '▼';
-          const leftPart = `${arrow} ${formatCurrency(trade.amount)}`;
+          const leftPart = `${trade.direction} ${formatCurrency(trade.amount)}`;
           const midPart = formatDuration(Math.ceil(remainingSec));
           const rightPart = isWinning
             ? `+${formatCurrency(estPnl)}`
@@ -897,8 +902,8 @@ export const CandlestickChart = React.memo(
           );
           const pillTop = badgeY - pillH / 2;
 
-          drawRoundedRect(ctx, pillX, pillTop, pillW, pillH, 6);
-          ctx.fillStyle = 'rgba(12, 16, 24, 0.94)';
+          drawRoundedRect(ctx, pillX, pillTop, pillW, pillH, 5);
+          ctx.fillStyle = curTheme.overlayPillBg;
           ctx.fill();
           ctx.lineWidth = 1.2;
           ctx.strokeStyle = statusColor;
@@ -912,10 +917,10 @@ export const CandlestickChart = React.memo(
           ctx.textBaseline = 'middle';
           const textY = pillTop + pillH / 2 + 0.5;
 
-          ctx.fillStyle = '#F8FAFC';
+          ctx.fillStyle = curTheme.overlayText;
           ctx.fillText(leftPart, pillX + 11, textY);
 
-          ctx.fillStyle = '#94A3B8';
+          ctx.fillStyle = curTheme.textSecondary;
           ctx.fillText(midPart, pillX + 11 + wLeft + 11, textY);
 
           ctx.fillStyle = statusColor;
@@ -973,57 +978,78 @@ export const CandlestickChart = React.memo(
 
         {/* Initial Historical Fetch Overlay */}
         {isLoadingHistory && (
-          <div className="pointer-events-none absolute inset-0 z-20 flex items-center justify-center bg-[#080C12]/60">
-            <div className="flex items-center gap-2.5 px-4 py-2 rounded-lg bg-[#0C1018] border border-white/10 text-xs font-mono text-slate-300">
-              <Loader2 className="w-4 h-4 text-blue-400 animate-spin" />
-              <span>Loading real {asset.symbol} {timeframe} candles…</span>
+          <div
+            className="pointer-events-none absolute inset-0 z-20 flex items-center justify-center"
+            style={{ backgroundColor: theme.isDark ? 'rgba(9,12,18,0.6)' : 'rgba(255,255,255,0.65)' }}
+          >
+            <div
+              className="flex items-center gap-2 px-3.5 py-2 rounded-md border text-xs font-mono"
+              style={{
+                backgroundColor: theme.surface,
+                borderColor: theme.border,
+                color: theme.textSecondary,
+              }}
+            >
+              <Loader2 className="w-3.5 h-3.5 text-blue-500 animate-spin" />
+              <span>Loading {asset.symbol}...</span>
             </div>
           </div>
         )}
 
         {/* Network Error Banner */}
         {feedError && (
-          <div className="absolute top-14 left-1/2 -translate-x-1/2 z-30 flex items-center gap-2 px-3.5 py-2 rounded-lg bg-rose-950/95 border border-rose-500/40 text-rose-200 text-xs">
-            <AlertTriangle className="w-4 h-4 text-rose-400 shrink-0" />
+          <div
+            className="absolute top-14 left-1/2 -translate-x-1/2 z-30 flex items-center gap-2 px-3 py-1.5 rounded-md border text-xs"
+            style={{
+              backgroundColor: theme.surface,
+              borderColor: theme.downColor,
+              color: theme.downColor,
+            }}
+          >
+            <AlertTriangle className="w-3.5 h-3.5 shrink-0" />
             <span>{feedError}</span>
           </div>
         )}
 
-        {/* Top HUD Strip: Flat, Zero-Blur, Zero-Overlap, DOM-Ref Updated */}
+        {/* Top HUD Strip: Minimal, Theme-Aware, Zero Noise */}
         {(settings.showOhlcHud || settings.showPerformanceHud) && (
           <div className="pointer-events-none absolute top-2.5 left-3 right-[80px] z-20 flex flex-wrap items-center justify-between gap-2">
             {settings.showOhlcHud ? (
-              <div className="flex flex-wrap items-center gap-2.5 px-2.5 py-1 rounded-md bg-[#0A0E15]/88 border border-white/[0.06]">
+              <div
+                className="flex flex-wrap items-center gap-2.5 px-2.5 py-1 rounded-md border"
+                style={{
+                  backgroundColor: theme.surface,
+                  borderColor: theme.border,
+                  color: theme.textPrimary,
+                }}
+              >
                 <div className="flex items-center gap-1.5">
+                  <span className="text-[11.5px] font-bold tracking-tight">{asset.symbol}</span>
                   <span
-                    className="w-2 h-2 rounded-full shrink-0"
-                    style={{ backgroundColor: asset.badgeColor }}
-                  />
-                  <span className="text-[11.5px] font-bold tracking-tight text-white">
-                    {asset.symbol}
-                  </span>
-                  <span className="text-[10px] font-mono font-semibold px-1.5 py-0.2 rounded bg-white/[0.06] text-slate-400">
+                    className="text-[10px] font-mono font-medium"
+                    style={{ color: theme.textMuted }}
+                  >
                     {timeframe}
                   </span>
                 </div>
 
-                <div className="flex items-center gap-2.5 text-[11px] font-mono tabular-nums">
-                  <span className="text-slate-500">
-                    O <span ref={oRef} className="text-slate-200">—</span>
+                <div
+                  className="flex items-center gap-2.5 text-[11px] font-mono tabular-nums"
+                  style={{ color: theme.textMuted }}
+                >
+                  <span>
+                    O <span ref={oRef} style={{ color: theme.textPrimary }}>—</span>
                   </span>
-                  <span className="text-slate-500">
-                    H <span ref={hRef} className="text-emerald-400">—</span>
+                  <span>
+                    H <span ref={hRef} style={{ color: theme.upColor }}>—</span>
                   </span>
-                  <span className="text-slate-500">
-                    L <span ref={lRef} className="text-rose-400">—</span>
+                  <span>
+                    L <span ref={lRef} style={{ color: theme.downColor }}>—</span>
                   </span>
-                  <span className="text-slate-500">
-                    C <span ref={cRef} className="text-slate-100 font-semibold">—</span>
+                  <span>
+                    C <span ref={cRef} style={{ color: theme.textPrimary }} className="font-semibold">—</span>
                   </span>
-                  <span
-                    ref={deltaRef}
-                    className="px-1.5 py-0.2 rounded text-[10px] font-semibold text-slate-300"
-                  >
+                  <span ref={deltaRef} className="px-1 rounded text-[10px] font-semibold">
                     0.000%
                   </span>
                 </div>
@@ -1033,28 +1059,32 @@ export const CandlestickChart = React.memo(
             )}
 
             {settings.showPerformanceHud && (
-              <div className="flex items-center gap-2 px-2.5 py-1 rounded-md bg-[#0A0E15]/88 border border-white/[0.06] text-[10px] font-mono tabular-nums text-slate-400 shrink-0 ml-auto">
-                <span className="flex items-center gap-1.5">
-                  <span
-                    className={`w-1.5 h-1.5 rounded-full ${
+              <div
+                className="flex items-center gap-1.5 px-2 py-1 rounded-md border text-[10px] font-mono tabular-nums shrink-0 ml-auto"
+                style={{
+                  backgroundColor: theme.surface,
+                  borderColor: theme.border,
+                  color: theme.textSecondary,
+                }}
+              >
+                <span
+                  className="w-1.5 h-1.5 rounded-full"
+                  style={{
+                    backgroundColor:
                       feedSource === 'binance' ||
                       feedSource === 'binance-us' ||
                       feedSource === 'kraken' ||
                       feedSource === 'coinbase'
-                        ? 'bg-emerald-400'
+                        ? theme.upColor
                         : feedSource === 'error'
-                        ? 'bg-rose-500'
-                        : 'bg-amber-400 animate-pulse'
-                    }`}
-                  />
-                  <span className="font-semibold text-slate-200">{feedLabel}</span>
-                </span>
-                <span className="text-white/15">|</span>
-                <span ref={fpsRef} className="text-emerald-400 font-semibold">
+                        ? theme.downColor
+                        : '#D97706',
+                  }}
+                />
+                <span ref={fpsRef} className="font-semibold" style={{ color: theme.textPrimary }}>
                   60 FPS
                 </span>
-                <span className="text-white/15">|</span>
-                <span ref={latencyRef} className="text-slate-400">
+                <span ref={latencyRef} className="hidden">
                   —ms
                 </span>
               </div>
@@ -1062,54 +1092,63 @@ export const CandlestickChart = React.memo(
           </div>
         )}
 
-        {/* Settlement Floating Toast */}
+        {/* Settlement Toast */}
         {recentSettlement && (
           <div className="pointer-events-none absolute top-13 left-1/2 -translate-x-1/2 z-30 animate-bounce-once">
             <div
-              className={`flex items-center gap-3 px-4 py-2 rounded-lg border shadow-xl ${
-                recentSettlement.outcome === 'WIN'
-                  ? 'bg-[#07261C]/95 border-emerald-500/50 text-emerald-100'
-                  : recentSettlement.outcome === 'TIE'
-                  ? 'bg-[#261E07]/95 border-amber-500/50 text-amber-100'
-                  : 'bg-[#2A0B14]/95 border-rose-500/50 text-rose-100'
-              }`}
+              className="flex items-center gap-2.5 px-3.5 py-2 rounded-md border shadow-lg"
+              style={{
+                backgroundColor: theme.surface,
+                borderColor:
+                  recentSettlement.outcome === 'WIN'
+                    ? theme.upColor
+                    : recentSettlement.outcome === 'TIE'
+                    ? '#D97706'
+                    : theme.downColor,
+                color: theme.textPrimary,
+              }}
             >
               {recentSettlement.outcome === 'WIN' ? (
-                <Trophy className="w-4 h-4 text-emerald-400 shrink-0" />
+                <Trophy className="w-4 h-4 shrink-0" style={{ color: theme.upColor }} />
               ) : (
-                <XCircle className="w-4 h-4 text-rose-400 shrink-0" />
+                <XCircle className="w-4 h-4 shrink-0" style={{ color: theme.downColor }} />
               )}
-              <div className="flex items-center gap-2.5">
-                <span className="text-[11px] font-semibold uppercase tracking-wider opacity-80">
-                  {recentSettlement.symbol} {recentSettlement.direction}
+              <span className="text-xs font-bold font-mono tabular-nums">
+                {recentSettlement.symbol} {recentSettlement.direction}{' '}
+                <span
+                  style={{
+                    color:
+                      recentSettlement.outcome === 'WIN'
+                        ? theme.upColor
+                        : recentSettlement.outcome === 'TIE'
+                        ? '#D97706'
+                        : theme.downColor,
+                  }}
+                >
+                  {formatCurrency(recentSettlement.pnl, true)}
                 </span>
-                <span className="text-xs font-bold font-mono tabular-nums">
-                  {recentSettlement.outcome === 'WIN'
-                    ? `WIN ${formatCurrency(recentSettlement.pnl, true)}`
-                    : recentSettlement.outcome === 'TIE'
-                    ? 'REFUND $0.00'
-                    : `CLOSED ${formatCurrency(recentSettlement.pnl, true)}`}
-                </span>
-              </div>
+              </span>
             </div>
           </div>
         )}
 
-        {/* Bottom-Left Sleek Floating Toolbar (Zero Blur, Ultra-Crisp) */}
+        {/* Bottom-Left Toolbar */}
         <div className="absolute bottom-9 left-3 z-20 flex items-center gap-1.5">
-          {/* Timeframe Pills */}
-          <div className="flex items-center p-0.5 rounded-lg bg-[#0C1018]/92 border border-white/[0.08]">
+          <div
+            className="flex items-center p-0.5 rounded-md border"
+            style={{ backgroundColor: theme.surface, borderColor: theme.border }}
+          >
             {TIMEFRAMES.map((tf) => {
               const active = tf === timeframe;
               return (
                 <button
                   key={tf}
                   onClick={() => onTimeframeChange(tf)}
-                  className={`px-2 py-1 rounded-md text-[10.5px] font-mono font-semibold transition-colors cursor-pointer ${
-                    active
-                      ? 'bg-blue-600 text-white'
-                      : 'text-slate-400 hover:text-white hover:bg-white/[0.06]'
-                  }`}
+                  className="px-2 py-1 rounded text-[10.5px] font-mono font-semibold cursor-pointer"
+                  style={{
+                    backgroundColor: active ? theme.accent : 'transparent',
+                    color: active ? '#FFFFFF' : theme.textSecondary,
+                  }}
                 >
                   {tf}
                 </button>
@@ -1117,63 +1156,75 @@ export const CandlestickChart = React.memo(
             })}
           </div>
 
-          {/* Chart Style Switcher */}
-          <div className="flex items-center p-0.5 rounded-lg bg-[#0C1018]/92 border border-white/[0.08]">
+          <div
+            className="flex items-center p-0.5 rounded-md border"
+            style={{ backgroundColor: theme.surface, borderColor: theme.border }}
+          >
             <button
               onClick={() => onChartStyleChange('candles')}
-              title="Japanese Candlesticks"
-              className={`p-1.5 rounded-md transition-colors cursor-pointer ${
-                settings.chartStyle === 'candles'
-                  ? 'bg-white/[0.12] text-white'
-                  : 'text-slate-400 hover:text-slate-200'
-              }`}
+              title="Candlesticks"
+              className="p-1.5 rounded cursor-pointer"
+              style={{
+                backgroundColor:
+                  settings.chartStyle === 'candles' ? theme.surfaceSubtle : 'transparent',
+                color:
+                  settings.chartStyle === 'candles' ? theme.textPrimary : theme.textSecondary,
+              }}
             >
               <CandleIcon className="w-3.5 h-3.5" />
             </button>
             <button
               onClick={() => onChartStyleChange('hollow')}
-              title="Hollow Candlesticks"
-              className={`p-1.5 rounded-md transition-colors cursor-pointer ${
-                settings.chartStyle === 'hollow'
-                  ? 'bg-white/[0.12] text-white'
-                  : 'text-slate-400 hover:text-slate-200'
-              }`}
+              title="Hollow"
+              className="p-1.5 rounded cursor-pointer"
+              style={{
+                backgroundColor:
+                  settings.chartStyle === 'hollow' ? theme.surfaceSubtle : 'transparent',
+                color:
+                  settings.chartStyle === 'hollow' ? theme.textPrimary : theme.textSecondary,
+              }}
             >
               <Layers className="w-3.5 h-3.5" />
             </button>
             <button
               onClick={() => onChartStyleChange('area')}
-              title="Area / Line Chart"
-              className={`p-1.5 rounded-md transition-colors cursor-pointer ${
-                settings.chartStyle === 'area'
-                  ? 'bg-white/[0.12] text-white'
-                  : 'text-slate-400 hover:text-slate-200'
-              }`}
+              title="Area"
+              className="p-1.5 rounded cursor-pointer"
+              style={{
+                backgroundColor:
+                  settings.chartStyle === 'area' ? theme.surfaceSubtle : 'transparent',
+                color: settings.chartStyle === 'area' ? theme.textPrimary : theme.textSecondary,
+              }}
             >
               <TrendingUp className="w-3.5 h-3.5" />
             </button>
           </div>
 
-          {/* Zoom & Live Focus */}
-          <div className="flex items-center p-0.5 rounded-lg bg-[#0C1018]/92 border border-white/[0.08]">
+          <div
+            className="flex items-center p-0.5 rounded-md border"
+            style={{ backgroundColor: theme.surface, borderColor: theme.border }}
+          >
             <button
               onClick={() => handleZoom(1.22)}
               title="Zoom In"
-              className="p-1.5 rounded-md text-slate-400 hover:text-white hover:bg-white/[0.06] transition-colors cursor-pointer"
+              className="p-1.5 rounded cursor-pointer"
+              style={{ color: theme.textSecondary }}
             >
               <ZoomIn className="w-3.5 h-3.5" />
             </button>
             <button
               onClick={() => handleZoom(0.82)}
               title="Zoom Out"
-              className="p-1.5 rounded-md text-slate-400 hover:text-white hover:bg-white/[0.06] transition-colors cursor-pointer"
+              className="p-1.5 rounded cursor-pointer"
+              style={{ color: theme.textSecondary }}
             >
               <ZoomOut className="w-3.5 h-3.5" />
             </button>
             <button
               onClick={handleSnapLive}
-              title="Snap to Real-Time Candle"
-              className="p-1.5 rounded-md text-slate-400 hover:text-blue-400 hover:bg-white/[0.06] transition-colors cursor-pointer"
+              title="Snap to Live"
+              className="p-1.5 rounded cursor-pointer"
+              style={{ color: theme.textSecondary }}
             >
               <LocateFixed className="w-3.5 h-3.5" />
             </button>
